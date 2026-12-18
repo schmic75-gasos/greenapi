@@ -1,0 +1,107 @@
+# GreenAPI
+
+Jedno API nad daty OpenStreetMap pro celé Česko: dotazy v Overpass QL, adresy, trasy, dosažitelnost i historie změn. Jeden program v Go bez jediné cizí knihovny, bez databáze, s daty aktualizovanými každou minutu.
+
+**Vyzkoušej:** https://green.zdvac.cz · **Dokumentace API:** https://green.zdvac.cz/docs
+
+```sh
+# otázka běžnou češtinou (pevná pravidla, žádná AI)
+curl -G https://green.zdvac.cz/v1/ask --data-urlencode 'q=kavárny v Plzni otevřené v 18:00'
+
+# čerpací stanice po cestě se zajížďkou do 3 minut
+curl 'https://green.zdvac.cz/v1/along?points=49.7475,13.3776;50.0875,14.4213&tags=amenity=fuel&detour=180'
+
+# Overpass QL s rozšířením: kavárny do 10 minut chůze
+curl https://green.zdvac.cz/api/interpreter --data-urlencode \
+  'data=[out:geojson];nwr["amenity"="cafe"](reach:foot,600,50.0875,14.4213);out;'
+```
+
+## Čím se liší
+
+- **Data jsou uložená jednou.** Dotazy, adresy i trasy čtou stejný soubor, takže jdou spojit v jednom dotazu.
+- **Pořadí objektu je jeho poloha.** Tagy, text i ID sdílejí jediný komprimovaný index a „tag ve výřezu“ je skok na jedno místo.
+- **Trasy se opravují za chodu.** Změna silnice přepočítá jen její buňku sítě, ne celý graf.
+- **Historie je součástí.** Od spuštění serveru se ukládá stará i nová podoba každého změněného objektu.
+
+Podrobně v [docs/architektura.md](docs/architektura.md).
+
+## Co umí
+
+| Adresa | Funkce |
+|---|---|
+| `/v1/query`, `/api/interpreter` | Overpass QL, výstup JSON, GeoJSON, XML, CSV |
+| `/v1/search`, `/v1/suggest`, `/v1/reverse` | Adresy a místa, překlepy, našeptávání |
+| `/v1/near`, `/v1/ask` | Nejbližší místa, otázky česky, otevírací doba |
+| `/v1/route`, `/v1/matrix`, `/v1/reach`, `/v1/along` | Trasy autem, na kole a pěšky, matice, dosah, místa podél trasy |
+| `/v1/changes`, `/v1/history`, `/v1/object?at=` | Změny v oblasti, verze objektu, stav k času |
+| `/search`, `/reverse`, `/route/v1/…` | Základní tvar odpovědí Nominatimu a OSRM |
+
+## Naměřeno
+
+Celé Česko na serveru se 2 vCPU a 4 GB RAM, 18. 12. 2026. Čas zpracování na serveru bez sítě, 60 náhodných neopakovaných dotazů od každého druhu (`tools/bench.mjs`):
+
+| Dotaz | Medián | 95 % do |
+|---|---|---|
+| Overpass QL, tag ve výřezu | 0,2 ms | 0,6 ms |
+| Overpass QL, okolí množiny objektů | 0,5 ms | 1,7 ms |
+| Nejbližší místo | 0,8 ms | 1,6 ms |
+| Zpětná adresa | 1,0 ms | 1,9 ms |
+| Adresa | 1,5 ms | 8,1 ms |
+| Adresa s překlepem | 5,9 ms | 10,9 ms |
+| Našeptávání | 16,4 ms | 36,7 ms |
+| Dosah 10 minut pěšky | 0,7 ms | 1,8 ms |
+| Trasa autem | 20,4 ms | 73,8 ms |
+| Trasa pěšky | 61,8 ms | 258 ms |
+
+Import 15,7 milionu objektů a 99,5 milionu uzlů trval 5 min 38 s, data zabírají 2,3 GB na disku a paměť haldy je zhruba 1,2 až 1,7 GB. **Přímé srovnání rychlosti s Overpassem, Nominatimem a Valhallou na stejném stroji zatím neexistuje**, kdo ho udělá, je vítán.
+
+## Ověření správnosti
+
+- Minutové změny: výsledky živé vrstvy a sloučeného segmentu se porovnávají na stejných dotazech, včetně geometrie 147 tisíc silnic.
+- Trasy: test porovnává náhodné dvojice s obyčejným Dijkstrou, a to i po změně stovek silnic proti síti postavené od nuly.
+- Dotazy: `tools/compare.mjs` srovnává počty s veřejným Overpassem. Z deseti složitých dotazů jich osm vyšlo přesně stejně. Zbylé dva se liší jen o objekty mimo Česko.
+- Trasy proti veřejnému OSRM: šest zkoušených tras má čas do 3 minut, délka se u jedné liší kvůli jiné volbě silnice.
+
+## Co neumí
+
+- Jen Česko. Segment pojme 67 milionů objektů, na planetu to nestačí.
+- Z Overpass QL chybí `make`, `convert`, `for`, `complete`, `compare`, `adiff` a filtry podle přispěvatele.
+- Hromadné výpadky zdroje dat zdrží aktualizace. Hlavní jsou minutové změny OSM France, při zpoždění přes 3 minuty se použije planet.openstreetmap.org oříznutý na Česko.
+- Trasy neznají provoz, MHD ani zákazy odbočení vedené přes cestu místo uzlu.
+- `[date:]` a `/v1/changes` sahají jen ke spuštění serveru. Starší verze jednotlivých objektů se berou z OSM API.
+
+Je to mladý projekt. Chyby a nápady patří do [Issues](https://github.com/schmic75-gasos/greenapi/issues).
+
+## Vlastní server
+
+Stačí Docker a zhruba 4 GB RAM a 10 GB disku. První spuštění stáhne a naimportuje Česko samo.
+
+```sh
+git clone https://github.com/schmic75-gasos/greenapi && cd greenapi
+mkdir -p stack/app stack/data
+CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o stack/app/greenapi .
+cp deploy/run.sh stack/app/ && chmod +x stack/app/run.sh && cp deploy/compose.yml stack/
+cd stack && docker compose up -d
+```
+
+Jiná oblast se naimportuje ručně, zdroj musí mít minutové změny:
+
+```sh
+./greenapi import oblast.osm.pbf data ČÍSLO_DÁVKY ČAS https://…/minute
+./greenapi serve data
+```
+
+Nastavení přes proměnné: `ADDR` (`:8080`), `RATE_PER_MIN` (limit na IP, `0` vypne), `COMPACT_AT` (kdy slučovat změny), `FOLLOW` (`0` vypne aktualizace).
+
+## Vývoj
+
+```sh
+go test ./...                                  # rychlé testy
+GREEN_DATA=data go test -run Routes -v .       # trasy nad skutečnými daty
+node tools/compare.mjs http://127.0.0.1:8080   # srovnání s Overpassem
+node tools/bench.mjs http://127.0.0.1:8080     # rychlost
+```
+
+## Licence
+
+Kód je pod [MIT](LICENSE). Data jsou © přispěvatelé [OpenStreetMap](https://www.openstreetmap.org/copyright) pod ODbL, výřez a minutové změny připravuje [OpenStreetMap France](https://download.openstreetmap.fr). Webová mapa používá [Leaflet](https://leafletjs.com) (BSD-2-Clause).

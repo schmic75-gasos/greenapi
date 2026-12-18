@@ -1,0 +1,15 @@
+services:
+  green:
+    image: alpine:3.22
+    restart: unless-stopped
+    command: ["/app/run.sh"]
+    volumes:
+      - ./app:/app:ro
+      - ./data:/data
+    ports:
+      - "80:8080"
+    environment:
+      GOGC: "40"
+      GOMEMLIMIT: "2600MiB"
+      RATE_PER_MIN: "600"
+      COMPACT_AT: "40000"

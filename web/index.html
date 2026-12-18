@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GreenAPI</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/leaflet.css"><link rel="stylesheet" href="/assets/app.css"></head><body><div class="app">
+<aside><header><h1>GreenAPI</h1><a href="/docs">Dokumentace</a></header>
+<nav role="tablist" aria-label="Nástroje"></nav>
+<form data-tab="Zeptat se"><label>Co hledáš?<input id="q" value="kavárny v Plzni otevřené v 18:00" autocomplete="off"></label><p class="hint">Například „čerpací stanice na trase z Plzně do Prahy max 5 min“.</p><button class="go">Hledat</button></form>
+<form data-tab="Adresa" hidden><label>Místo nebo adresa, klidně s překlepem<input id="addr" list="sug" value="namesti republiki plzen" autocomplete="off"></label><datalist id="sug"></datalist><button class="go">Najít</button></form>
+<form data-tab="Trasa" hidden><p class="hint">Klepni do mapy na začátek a konec, nebo napiš místa.</p><label>Odkud<input id="from" value="Plzeň"></label><label>Kam<input id="to" value="Domažlice"></label><div class="two"><label>Způsob<select id="prof"><option value="car">Auto</option><option value="bike">Kolo</option><option value="foot">Pěšky</option></select></label><label>Zastávka po cestě<select id="stop"><option value="">Žádná</option><option value="amenity=fuel">Čerpací stanice</option><option value="amenity=charging_station">Nabíjení</option><option value="amenity=cafe">Kavárna</option><option value="amenity=restaurant">Restaurace</option><option value="shop=supermarket">Supermarket</option></select></label></div><button class="go">Spočítat trasu</button></form>
+<form data-tab="Dosah" hidden><p class="hint">Klepni do mapy nebo napiš místo.</p><label>Odkud<input id="rfrom" value="Plzeň"></label><div class="two"><label>Způsob<select id="rprof"><option value="foot">Pěšky</option><option value="bike">Kolo</option><option value="car">Auto</option></select></label><label>Minuty<input id="mins" value="5,10,15" inputmode="text"></label></div><button class="go">Ukázat dosah</button></form>
+<form data-tab="Dotaz" hidden><label>Overpass QL<textarea id="ql" spellcheck="false">[out:geojson];
+// kavárny do 10 minut chůze
+nwr["amenity"="cafe"]
+  (reach:foot,600,49.7475,13.3776);
+out;</textarea></label><p class="hint"><code>{{bbox}}</code> nahradí výřez mapy.</p><button class="go">Spustit</button></form>
+<form data-tab="Změny" hidden><label>Změny ve výřezu mapy za<select id="since"><option value="1h">poslední hodinu</option><option value="24h" selected>posledních 24 hodin</option><option value="168h">poslední týden</option></select></label><label>Jen s tagem (nepovinné)<input id="ctags" placeholder="highway"></label><button class="go">Zobrazit změny</button></form>
+<p id="msg" role="status"></p><ul id="list"></ul><p id="stat"></p></aside><div id="map"></div></div>
+<script src="/assets/leaflet.js"></script><script src="/assets/app.js"></script></body></html>

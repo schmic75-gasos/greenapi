@@ -1,0 +1,1173 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+//go:embed web
+var web embed.FS
+
+const attribution = "© přispěvatelé OpenStreetMap, ODbL 1.0"
+
+type Server struct {
+	s        *Store
+	slots    chan struct{}
+	limits   sync.Map
+	perMin   float64
+	cacheMu  sync.Mutex
+	cache    map[string]cached
+	cacheN   int
+	cacheGen int64
+	served   atomic.Int64
+	up       sync.Map
+	upSlots  chan struct{}
+	started  time.Time
+}
+type cached struct {
+	body []byte
+	typ  string
+}
+type bucket struct {
+	mu sync.Mutex
+	n  float64
+	t  time.Time
+}
+type apiErr struct {
+	code int
+	msg  string
+}
+
+func (e apiErr) Error() string     { return e.msg }
+func bad(f string, a ...any) error { return apiErr{400, fmt.Sprintf(f, a...)} }
+
+func clientIP(r *http.Request) string {
+	if v := r.Header.Get("X-Forwarded-For"); v != "" { // poslední adresu připsala naše proxy, dřívější si může klient vymyslet
+		p := strings.Split(v, ",")
+		return strings.TrimSpace(p[len(p)-1])
+	}
+	h, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return h
+}
+func (sv *Server) allow(ip string, cost float64) bool {
+	if sv.perMin <= 0 {
+		return true
+	}
+	v, _ := sv.limits.LoadOrStore(ip, &bucket{n: sv.perMin, t: time.Now()})
+	b := v.(*bucket)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	b.n, b.t = min(sv.perMin, b.n+now.Sub(b.t).Minutes()*sv.perMin), now
+	if b.n < cost {
+		return false
+	}
+	b.n -= cost
+	return true
+}
+
+// Params sjednocuje parametry z adresy, formuláře i JSON těla.
+type Params struct{ url.Values }
+
+// query bere středník jako běžný znak, oddělují se jím body trasy.
+func query(s string) url.Values {
+	v, _ := url.ParseQuery(strings.ReplaceAll(s, ";", "%3B"))
+	return v
+}
+func (p Params) pt(a, b string) (Pt, error) {
+	la, e1 := strconv.ParseFloat(p.Get(a), 64)
+	lo, e2 := strconv.ParseFloat(p.Get(b), 64)
+	if e1 != nil || e2 != nil || math.Abs(la) > 90 || math.Abs(lo) > 180 || math.IsNaN(la+lo) {
+		return Pt{}, bad("chybí platné %s a %s", a, b)
+	}
+	return mkPt(la, lo), nil
+}
+func (p Params) num(k string, def, lo, hi float64) (float64, error) {
+	if p.Get(k) == "" {
+		return def, nil
+	}
+	f, err := strconv.ParseFloat(p.Get(k), 64)
+	if err != nil || !(f >= lo && f <= hi) {
+		return 0, bad("%s má být od %g do %g", k, lo, hi)
+	}
+	return f, nil
+}
+func (p Params) pts(k string, lo, hi int) (out []Pt, err error) {
+	for _, x := range strings.FieldsFunc(p.Get(k), func(r rune) bool { return r == ';' || r == '|' }) {
+		a, b, ok := strings.Cut(x, ",")
+		la, e1 := strconv.ParseFloat(strings.TrimSpace(a), 64)
+		lo, e2 := strconv.ParseFloat(strings.TrimSpace(b), 64)
+		if !ok || e1 != nil || e2 != nil || !(math.Abs(la) <= 90 && math.Abs(lo) <= 180) {
+			return nil, bad("%s má tvar šířka,délka;šířka,délka", k)
+		}
+		out = append(out, mkPt(la, lo))
+	}
+	if len(out) < lo || len(out) > hi {
+		return nil, bad("%s potřebuje %d až %d bodů", k, lo, hi)
+	}
+	return
+}
+func (p Params) box() (*Box, error) {
+	if p.Get("bbox") == "" {
+		return nil, nil
+	}
+	f := strings.Split(p.Get("bbox"), ",")
+	var a [4]float64
+	for i := range a {
+		var err error
+		if len(f) != 4 {
+			return nil, bad("bbox má tvar jih,západ,sever,východ")
+		}
+		if a[i], err = strconv.ParseFloat(strings.TrimSpace(f[i]), 64); err != nil || math.IsNaN(a[i]) {
+			return nil, bad("bbox má tvar jih,západ,sever,východ")
+		}
+	}
+	s, n := mkPt(a[0], a[1]), mkPt(a[2], a[3])
+	if s.Lat > n.Lat || s.Lon > n.Lon {
+		return nil, bad("bbox má tvar jih,západ,sever,východ")
+	}
+	return &Box{s.Lat, s.Lon, n.Lat, n.Lon}, nil
+}
+func (p Params) profile() (int, error) {
+	v := p.Get("profile")
+	switch v {
+	case "", "auto", "driving":
+		return CAR, nil
+	case "bicycle", "cycling":
+		return BIKE, nil
+	case "pedestrian", "walking":
+		return FOOT, nil
+	}
+	if i := slices.Index(profName, v); i >= 0 {
+		return i, nil
+	}
+	return 0, bad("profile je car, bike nebo foot")
+}
+func (p Params) keep() (func(*Obj) bool, error) {
+	v := p.Get("open")
+	if v == "" {
+		return nil, nil
+	}
+	t := time.Now().In(zonePrague)
+	if v != "now" {
+		var err error
+		if t, err = time.ParseInLocation("2006-01-02T15:04", v, zonePrague); err != nil {
+			return nil, bad("open je now nebo místní čas 2026-12-24T18:00")
+		}
+	}
+	return func(o *Obj) bool { x, ok := openAt(o.Get("opening_hours"), t); return ok && x }, nil
+}
+
+type handler func(p Params, r *http.Request) (any, error)
+type rawBody struct {
+	typ string
+	b   []byte
+}
+
+// api obalí funkci: limit, fronta, zámek čtení, mezipaměť, komprese. Odpověď se skládá v paměti,
+// takže pomalý klient nikdy nedrží zámek a nezdrží minutovou aktualizaci.
+func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Headers", "Content-Type")
+		h.Set("X-Content-Type-Options", "nosniff")
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(204)
+			return
+		}
+		if r.Method != "GET" && r.Method != "POST" && r.Method != "HEAD" {
+			sv.fail(w, 405, "použij GET nebo POST")
+			return
+		}
+		if !sv.allow(clientIP(r), cost) {
+			h.Set("Retry-After", "10")
+			sv.fail(w, 429, "příliš mnoho dotazů, zkus to za chvíli")
+			return
+		}
+		p := Params{query(r.URL.RawQuery)}
+		if r.Method == "POST" {
+			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+			if err != nil {
+				sv.fail(w, 413, "dotaz je větší než 1 MB")
+				return
+			}
+			ct := r.Header.Get("Content-Type")
+			var m map[string]any
+			if strings.Contains(ct, "json") && json.Unmarshal(b, &m) == nil {
+				for k, v := range m {
+					p.Set(k, fmt.Sprint(v))
+				}
+			} else if f, err := url.ParseQuery(strings.ReplaceAll(string(b), ";", "%3B")); err == nil && f.Get("data") != "" {
+				for k := range f {
+					p.Set(k, f.Get(k))
+				}
+			} else {
+				p.Set("data", string(b))
+			}
+		}
+		key := ""
+		if useCache {
+			key = r.URL.Path + "?" + p.Encode()
+			if c, ok := sv.cached(key); ok {
+				h.Set("X-Cache", "HIT")
+				sv.send(w, r, c)
+				return
+			}
+		}
+		select {
+		case sv.slots <- struct{}{}:
+			defer func() { <-sv.slots }()
+		case <-time.After(5 * time.Second):
+			h.Set("Retry-After", "3")
+			sv.fail(w, 503, "server je právě vytížený")
+			return
+		case <-r.Context().Done():
+			return
+		}
+		t0 := time.Now()
+		var out any
+		var gen int64
+		err := func() (err error) {
+			defer func() {
+				if e := recover(); e != nil {
+					log.Printf("chyba v %s: %v\n%s", r.URL.Path, e, debug.Stack())
+					err = apiErr{500, "vnitřní chyba serveru"}
+				}
+			}()
+			if locked {
+				sv.s.mu.RLock()
+				defer sv.s.mu.RUnlock()
+			}
+			gen = sv.s.gen
+			out, err = fn(p, r)
+			return
+		}()
+		if err != nil {
+			code := 400
+			var a apiErr
+			switch {
+			case errors.As(err, &a):
+				code = a.code
+			case err == errTimeout:
+				code = 504
+			case err == errTooBig:
+				code = 413
+			case err == errNoRoute || err == errNoSnap:
+				code = 404
+			}
+			sv.fail(w, code, err.Error())
+			return
+		}
+		c := cached{}
+		if x, ok := out.(rawBody); ok {
+			c.typ, c.body = x.typ, x.b
+		} else {
+			var b bytes.Buffer
+			e := json.NewEncoder(&b)
+			e.SetEscapeHTML(false)
+			e.Encode(out)
+			c.typ, c.body = "application/json; charset=utf-8", b.Bytes()
+		}
+		if len(c.body) > 900 {
+			var b bytes.Buffer
+			z, _ := gzip.NewWriterLevel(&b, 1)
+			z.Write(c.body)
+			z.Close()
+			c.body = b.Bytes()
+		}
+		if key != "" {
+			sv.keep(key, c, gen)
+		}
+		h.Set("Server-Timing", fmt.Sprintf("green;dur=%.2f", float64(time.Since(t0).Microseconds())/1000))
+		sv.send(w, r, c)
+	}
+}
+func (sv *Server) fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+func (sv *Server) send(w http.ResponseWriter, r *http.Request, c cached) {
+	sv.served.Add(1)
+	b, h := c.body, w.Header()
+	h.Set("Content-Type", c.typ)
+	h.Set("Vary", "Accept-Encoding")
+	if len(b) > 1 && b[0] == 0x1f && b[1] == 0x8b {
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			h.Set("Content-Encoding", "gzip")
+		} else if z, err := gzip.NewReader(bytes.NewReader(b)); err == nil {
+			b, _ = io.ReadAll(z)
+		}
+	}
+	h.Set("Content-Length", strconv.Itoa(len(b)))
+	w.Write(b)
+}
+
+const cacheMax = 48 << 20
+
+func (sv *Server) cached(k string) (cached, bool) {
+	sv.cacheMu.Lock()
+	defer sv.cacheMu.Unlock()
+	c, ok := sv.cache[k]
+	return c, ok && sv.cacheGen == atomic.LoadInt64(&sv.s.gen)
+}
+func (sv *Server) keep(k string, c cached, gen int64) {
+	if len(c.body) > 4<<20 {
+		return
+	}
+	sv.cacheMu.Lock()
+	defer sv.cacheMu.Unlock()
+	if gen > sv.cacheGen || sv.cache == nil || sv.cacheN > cacheMax {
+		sv.cache, sv.cacheN, sv.cacheGen = map[string]cached{}, 0, gen
+	}
+	if gen == sv.cacheGen {
+		sv.cache[k] = c
+		sv.cacheN += len(c.body) + len(k) + 100
+	}
+}
+
+type limitBuf struct{ bytes.Buffer }
+
+func (l *limitBuf) Write(b []byte) (int, error) {
+	if l.Len()+len(b) > 96<<20 {
+		panic(errTooBig)
+	}
+	return l.Buffer.Write(b)
+}
+
+func (sv *Server) ql(p Params, r *http.Request) (any, error) {
+	src := p.Get("data")
+	if src == "" {
+		src = p.Get("q")
+	}
+	if strings.TrimSpace(src) == "" {
+		return nil, bad("pošli dotaz v parametru data")
+	}
+	s := sv.s
+	buf := &limitBuf{}
+	w := bufio.NewWriterSize(buf, 1<<16)
+	q, err := s.runQL(src, 25*time.Second, 400000, func(q *Query) (Writer, error) {
+		ts := iso(s.time)
+		if q.past != nil {
+			ts = iso(q.pastTime)
+		}
+		switch q.format {
+		case "geojson":
+			fmt.Fprintf(w, `{"type":"FeatureCollection","attribution":"%s","timestamp":"%s","features":[`+"\n", attribution, ts)
+			g := &geoWriter{jsonWriter{w: w}}
+			return g, nil
+		case "csv":
+			if q.csvHead {
+				for i, k := range q.csv {
+					if i > 0 {
+						w.WriteString(q.csvSep)
+					}
+					w.WriteString(strings.TrimPrefix(k, "::"))
+				}
+				w.WriteByte('\n')
+			}
+			return &csvWriter{w, q}, nil
+		case "xml":
+			fmt.Fprintf(w, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<osm version=\"0.6\" generator=\"GreenAPI\">\n<note>%s</note>\n<meta osm_base=\"%s\"/>\n", attribution, ts)
+			return &xmlWriter{w}, nil
+		}
+		fmt.Fprintf(w, `{"version":0.6,"generator":"GreenAPI","osm3s":{"timestamp_osm_base":"%s","copyright":"%s"},"elements":[`+"\n", ts, attribution)
+		j := &jsonWriter{w: w}
+		return j, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	typ := "application/json; charset=utf-8"
+	switch q.format {
+	case "csv":
+		typ = "text/csv; charset=utf-8"
+	case "xml":
+		w.WriteString("</osm>\n")
+		typ = "application/osm3s+xml; charset=utf-8"
+	default:
+		w.WriteString("\n]}\n")
+		if q.format == "geojson" {
+			typ = "application/geo+json; charset=utf-8"
+		}
+	}
+	w.Flush()
+	return rawBody{typ, buf.Bytes()}, nil
+}
+
+func (sv *Server) graphReady() error {
+	if sv.s.graph == nil {
+		return apiErr{503, "silniční síť se ještě připravuje, zkus to za chvíli"}
+	}
+	return nil
+}
+func lineString(g []Pt) json.RawMessage {
+	return append(jline([]byte(`{"type":"LineString","coordinates":`), g), '}')
+}
+func polyline(g []Pt, prec float64) string {
+	var b []byte
+	var pa, po int64
+	put := func(v int64) {
+		u := uint64(v<<1) ^ uint64(v>>63)
+		for u >= 32 {
+			b = append(b, byte(u&31|32)+63)
+			u >>= 5
+		}
+		b = append(b, byte(u)+63)
+	}
+	for _, p := range g {
+		a, o := int64(math.Round(float64(p.Lat)/1e7*prec)), int64(math.Round(float64(p.Lon)/1e7*prec))
+		put(a - pa)
+		put(o - po)
+		pa, po = a, o
+	}
+	return string(b)
+}
+
+type routeLeg struct {
+	Distance float64 `json:"distance_m"`
+	Duration float64 `json:"duration_s"`
+	Steps    []any   `json:"steps,omitempty"`
+}
+
+func (sv *Server) routePts(pts []Pt, prof int, steps bool) (legs []routeLeg, geom []Pt, snaps []*Snap, err error) {
+	if err = sv.graphReady(); err != nil {
+		return
+	}
+	for _, q := range pts {
+		x := sv.s.snap(q, prof, 5000)
+		if x == nil {
+			return nil, nil, nil, errNoSnap
+		}
+		snaps = append(snaps, x)
+	}
+	for i := 1; i < len(snaps); i++ {
+		l, e := sv.s.leg(snaps[i-1], snaps[i], prof)
+		if e != nil {
+			return nil, nil, nil, e
+		}
+		rl := routeLeg{Distance: round(l.M, 1), Duration: round(l.Sec, 1)}
+		if steps {
+			for _, st := range l.Steps {
+				rl.Steps = append(rl.Steps, map[string]any{"turn": st.Turn, "name": st.Name, "distance_m": round(st.M, 0), "duration_s": round(st.Sec, 0), "lat": float64(st.At.Lat) / 1e7, "lon": float64(st.At.Lon) / 1e7})
+			}
+		}
+		legs = append(legs, rl)
+		geom = append(geom, l.Geom...)
+	}
+	return
+}
+func (sv *Server) route(p Params, r *http.Request) (any, error) {
+	pts, err := p.pts("points", 2, 25)
+	if err != nil {
+		return nil, err
+	}
+	prof, err := p.profile()
+	if err != nil {
+		return nil, err
+	}
+	legs, geom, _, err := sv.routePts(pts, prof, p.Get("steps") != "false")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"profile": profName[prof], "legs": legs, "attribution": attribution}
+	d, t := 0.0, 0.0
+	for _, l := range legs {
+		d, t = d+l.Distance, t+l.Duration
+	}
+	out["distance_m"], out["duration_s"] = round(d, 1), round(t, 1)
+	switch p.Get("geometry") {
+	case "", "geojson":
+		out["geometry"] = lineString(geom)
+	case "polyline":
+		out["geometry"] = polyline(geom, 1e5)
+	case "polyline6":
+		out["geometry"] = polyline(geom, 1e6)
+	case "none":
+	default:
+		return nil, bad("geometry je geojson, polyline, polyline6 nebo none")
+	}
+	return out, nil
+}
+
+// osrm je drop-in odpověď pro aplikace napsané proti OSRM.
+func (sv *Server) osrm(p Params, r *http.Request) (any, error) {
+	f := strings.Split(strings.TrimPrefix(r.URL.Path, "/route/v1/"), "/")
+	if len(f) != 2 {
+		return nil, bad("adresa má tvar /route/v1/driving/délka,šířka;délka,šířka")
+	}
+	p.Set("profile", f[0])
+	prof, err := p.profile()
+	if err != nil {
+		return nil, err
+	}
+	p.Set("points", f[1])
+	raw := strings.Split(f[1], ";")
+	for i, x := range raw {
+		if a, b, ok := strings.Cut(x, ","); ok {
+			raw[i] = b + "," + a
+		}
+	}
+	p.Set("points", strings.Join(raw, ";"))
+	pts, err := p.pts("points", 2, 25)
+	if err != nil {
+		return nil, err
+	}
+	legs, geom, snaps, err := sv.routePts(pts, prof, false)
+	if err != nil {
+		return nil, err
+	}
+	d, t := 0.0, 0.0
+	ls, ws := []any{}, []any{}
+	for _, l := range legs {
+		d, t = d+l.Distance, t+l.Duration
+		ls = append(ls, map[string]any{"distance": l.Distance, "duration": l.Duration, "weight": l.Duration, "summary": "", "steps": []any{}})
+	}
+	for _, s := range snaps {
+		ws = append(ws, map[string]any{"location": []float64{float64(s.At.Lon) / 1e7, float64(s.At.Lat) / 1e7}, "distance": round(s.Dist, 1), "name": wayName(s.ways[0].o)})
+	}
+	rt := map[string]any{"distance": round(d, 1), "duration": round(t, 1), "weight": round(t, 1), "weight_name": "duration", "legs": ls}
+	if p.Get("overview") != "false" {
+		switch p.Get("geometries") {
+		case "geojson":
+			rt["geometry"] = lineString(geom)
+		case "polyline6":
+			rt["geometry"] = polyline(geom, 1e6)
+		default:
+			rt["geometry"] = polyline(geom, 1e5)
+		}
+	}
+	return map[string]any{"code": "Ok", "routes": []any{rt}, "waypoints": ws}, nil
+}
+func (sv *Server) matrix(p Params, r *http.Request) (any, error) {
+	if err := sv.graphReady(); err != nil {
+		return nil, err
+	}
+	from, err := p.pts("from", 1, 100)
+	if err != nil {
+		return nil, err
+	}
+	to := from
+	if p.Get("to") != "" {
+		if to, err = p.pts("to", 1, 100); err != nil {
+			return nil, err
+		}
+	}
+	prof, err := p.profile()
+	if err != nil {
+		return nil, err
+	}
+	n := sv.s.graph.net.Load()
+	seeds := func(l []Pt, dir int) ([][]seed, []*Snap) {
+		out, sn := make([][]seed, len(l)), make([]*Snap, len(l))
+		for i, q := range l {
+			if x := sv.s.snap(q, prof, 5000); x != nil {
+				out[i], sn[i] = n.seeds(x, prof, dir), x
+			}
+		}
+		return out, sn
+	}
+	a, _ := seeds(from, 0)
+	b, _ := seeds(to, 1)
+	res := make([][]*float64, len(from))
+	for i := range from {
+		res[i] = make([]*float64, len(to))
+		for j, t := range n.many(prof, 0, a[i], b) {
+			if from[i] == to[j] {
+				t = 0
+			}
+			if t != inf {
+				v := round(float64(t)/1000, 1)
+				res[i][j] = &v
+			}
+		}
+	}
+	return map[string]any{"profile": profName[prof], "durations_s": res, "attribution": attribution}, nil
+}
+func (sv *Server) reach(p Params, r *http.Request) (any, error) {
+	if err := sv.graphReady(); err != nil {
+		return nil, err
+	}
+	at, err := p.pt("lat", "lon")
+	if err != nil {
+		return nil, err
+	}
+	prof, err := p.profile()
+	if err != nil {
+		return nil, err
+	}
+	ms := p.Get("minutes")
+	if ms == "" {
+		ms = "10"
+	}
+	var lim []float64
+	for _, x := range strings.Split(ms, ",") {
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil || !(f > 0 && f <= 120) || len(lim) > 5 {
+			return nil, bad("minutes je nejvýš 6 hodnot od 1 do 120, třeba 5,10,15")
+		}
+		lim = append(lim, f)
+	}
+	slices.Sort(lim)
+	ras, err := sv.s.reachable(at, prof, lim[len(lim)-1]*60, p.Get("reverse") == "true")
+	if err != nil {
+		return nil, err
+	}
+	b := []byte(`{"type":"FeatureCollection","attribution":"` + attribution + `","features":[`)
+	for i := len(lim) - 1; i >= 0; i-- { // od největší, aby se menší kreslily navrch
+		if i < len(lim)-1 {
+			b = append(b, ',')
+		}
+		b = append(b, fmt.Sprintf(`{"type":"Feature","properties":{"minutes":%g,"profile":"%s"},"geometry":{"type":"MultiPolygon","coordinates":[`, lim[i], profName[prof])...)
+		var outer, holes [][]Pt
+		for _, g := range ras.outline(uint32(lim[i] * 60000)) {
+			if ringArea(g) < 0 {
+				holes = append(holes, g)
+			} else {
+				outer = append(outer, g)
+			}
+		}
+		for k, g := range outer {
+			if k > 0 {
+				b = append(b, ',')
+			}
+			b = jline(append(b, '['), g)
+			pl := newPoly([][]Pt{g})
+			for _, h := range holes {
+				if pl != nil && pl.has(h[0]) {
+					b = jline(append(b, ','), h)
+				}
+			}
+			b = append(b, ']')
+		}
+		b = append(b, "]}}"...)
+	}
+	return rawBody{"application/geo+json; charset=utf-8", append(b, "]}"...)}, nil
+}
+func (sv *Server) along(p Params, r *http.Request) (any, error) {
+	pts, err := p.pts("points", 2, 2)
+	if err != nil {
+		return nil, err
+	}
+	prof, err := p.profile()
+	if err != nil {
+		return nil, err
+	}
+	fs, err := needTags(p)
+	if err != nil {
+		return nil, err
+	}
+	keep, err := p.keep()
+	if err != nil {
+		return nil, err
+	}
+	det, err := p.num("detour", 300, 0, 3600)
+	if err != nil {
+		return nil, err
+	}
+	lim, err := p.num("limit", 50, 1, 200)
+	if err != nil {
+		return nil, err
+	}
+	res, leg, err := sv.s.along(pts[0], pts[1], prof, det, fs, keep, int(lim))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"results": res, "route": map[string]any{"distance_m": round(leg.M, 1), "duration_s": round(leg.Sec, 1), "geometry": lineString(leg.Geom)}, "attribution": attribution}, nil
+}
+func needTags(p Params) ([]*Filter, error) {
+	fs, err := parseTags(p.Get("tags"))
+	if err != nil {
+		return nil, bad("%v", err)
+	}
+	if len(fs) == 0 {
+		return nil, bad("chybí tags, například amenity=cafe")
+	}
+	return fs, nil
+}
+func (sv *Server) search(prefix bool) handler {
+	return func(p Params, r *http.Request) (any, error) {
+		o := SearchOpt{Prefix: prefix, Tags: p.Get("tags") == "true"}
+		lim, err := p.num("limit", 10, 1, 50)
+		if err != nil {
+			return nil, err
+		}
+		o.Limit = int(lim)
+		if p.Get("lat") != "" {
+			at, err := p.pt("lat", "lon")
+			if err != nil {
+				return nil, err
+			}
+			o.Near = &at
+		}
+		if o.Box, err = p.box(); err != nil {
+			return nil, err
+		}
+		q := p.Get("q")
+		if strings.TrimSpace(q) == "" || len(q) > 300 {
+			return nil, bad("chybí hledaný text q (nejvýš 300 znaků)")
+		}
+		res := sv.s.search(q, o)
+		if res == nil {
+			res = []*Place{}
+		}
+		return map[string]any{"results": res, "attribution": attribution}, nil
+	}
+}
+
+// nominatim: odpověď ve tvaru, který čekají aplikace napsané proti Nominatimu.
+func nominatim(x *Place) map[string]any {
+	cls, typ, _ := strings.Cut(x.Kind, "=")
+	a := map[string]string{"country_code": "cz"}
+	for k, v := range map[string]string{"street": "road", "number": "house_number", "postcode": "postcode", "city": "city", "district": "county", "region": "state", "country": "country", "suburb": "suburb"} {
+		if x.Address[k] != "" {
+			a[v] = x.Address[k]
+		}
+	}
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 7, 64) }
+	return map[string]any{"place_id": x.ID, "osm_type": x.Type, "osm_id": x.ID, "lat": f(x.Lat), "lon": f(x.Lon), "class": cls, "type": typ, "name": x.Name, "display_name": x.Label, "importance": round(x.Score/120, 4), "address": a,
+		"boundingbox": []string{f(x.BBox[0]), f(x.BBox[2]), f(x.BBox[1]), f(x.BBox[3])}, "licence": attribution}
+}
+func (sv *Server) nomSearch(p Params, r *http.Request) (any, error) {
+	q := p.Get("q")
+	if q == "" {
+		q = strings.TrimSpace(p.Get("street") + " " + p.Get("city") + " " + p.Get("postalcode"))
+	}
+	lim, err := p.num("limit", 10, 1, 50)
+	if err != nil || q == "" || len(q) > 300 {
+		return nil, bad("chybí q nebo neplatný limit")
+	}
+	out := []any{}
+	for _, x := range sv.s.search(q, SearchOpt{Limit: int(lim)}) {
+		out = append(out, nominatim(x))
+	}
+	return out, nil
+}
+func (sv *Server) nomReverse(p Params, r *http.Request) (any, error) {
+	at, err := p.pt("lat", "lon")
+	if err != nil {
+		return nil, err
+	}
+	v := sv.s.reverse(at)
+	x := v.Nearest
+	if x == nil || *x.Dist > 60 && v.Road != nil {
+		x = v.Road
+	}
+	if x == nil {
+		x = v.Place
+	}
+	if x == nil {
+		return map[string]string{"error": "Unable to geocode"}, nil
+	}
+	return nominatim(x), nil
+}
+func (sv *Server) reverse(p Params, r *http.Request) (any, error) {
+	at, err := p.pt("lat", "lon")
+	if err != nil {
+		return nil, err
+	}
+	return sv.s.reverse(at), nil
+}
+func (sv *Server) near(p Params, r *http.Request) (any, error) {
+	at, err := p.pt("lat", "lon")
+	if err != nil {
+		return nil, err
+	}
+	fs, err := needTags(p)
+	if err != nil {
+		return nil, err
+	}
+	keep, err := p.keep()
+	if err != nil {
+		return nil, err
+	}
+	lim, e1 := p.num("limit", 10, 1, 200)
+	rad, e2 := p.num("radius", 5000, 1, 100000)
+	if e1 != nil || e2 != nil {
+		return nil, errors.Join(e1, e2)
+	}
+	res, err := sv.s.near(at, fs, int(lim), rad, keep)
+	if err != nil {
+		return nil, err
+	}
+	if res == nil {
+		res = []*Place{}
+	}
+	return map[string]any{"results": res, "attribution": attribution}, nil
+}
+func (sv *Server) ask(p Params, r *http.Request) (any, error) {
+	var near *Pt
+	if p.Get("lat") != "" {
+		at, err := p.pt("lat", "lon")
+		if err != nil {
+			return nil, err
+		}
+		near = &at
+	}
+	lim, err := p.num("limit", 30, 1, 100)
+	if err != nil {
+		return nil, err
+	}
+	if len(p.Get("q")) > 300 {
+		return nil, bad("dotaz je příliš dlouhý")
+	}
+	a, err := sv.s.ask(p.Get("q"), near, int(lim))
+	if err != nil {
+		return nil, err
+	}
+	if a.Results == nil {
+		a.Results = []*Place{}
+	}
+	return a, nil
+}
+func pathObj(r *http.Request) (uint8, int64, error) {
+	t := slices.Index(typeName[:], r.PathValue("type"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if t < 0 || err != nil || id < 1 || id >= 1<<36 {
+		return 0, 0, bad("adresa má tvar node|way|relation/číslo")
+	}
+	return uint8(t), id, nil
+}
+func (sv *Server) object(p Params, r *http.Request) (any, error) {
+	t, id, err := pathObj(r)
+	if err != nil {
+		return nil, err
+	}
+	q := &Query{s: sv.s, nc: sv.s.seg.nodes.cursor()}
+	if v := p.Get("at"); v != "" {
+		at, ok := parseTime(v)
+		if !ok {
+			return nil, bad("at je čas, třeba 2026-12-18T10:00:00Z nebo 24h")
+		}
+		if q.past, err = sv.s.past(at); err != nil {
+			return nil, err
+		}
+	}
+	o := q.get(t, id)
+	if o == nil {
+		return nil, apiErr{404, "objekt v datech není"}
+	}
+	return rawBody{"application/geo+json; charset=utf-8", feature(nil, o, true, q.member)}, nil
+}
+
+// ---- Historie
+var actName = map[uint32]string{1: "create", 2: "modify", 3: "delete", 4: "geometry"}
+
+func objOut(o *Obj) json.RawMessage {
+	if o == nil {
+		return json.RawMessage("null")
+	}
+	return objJSON(nil, o, OutMode{Tags: true, Refs: true, Full: true, Meta: true, Geom: true}, func(Member) *Obj { return nil })
+}
+func tagDiff(a, b *Obj) map[string][2]*string {
+	d := map[string][2]*string{}
+	if a == nil || b == nil {
+		return d
+	}
+	for _, t := range a.Tags {
+		if v := b.Get(t.K); v != t.V {
+			o, n := t.V, v
+			d[t.K] = [2]*string{&o, &n}
+			if v == "" {
+				d[t.K] = [2]*string{&o, nil}
+			}
+		}
+	}
+	for _, t := range b.Tags {
+		if a.Get(t.K) == "" {
+			n := t.V
+			d[t.K] = [2]*string{nil, &n}
+		}
+	}
+	return d
+}
+func (sv *Server) changes(p Params, r *http.Request) (any, error) {
+	box, err := p.box()
+	if err != nil {
+		return nil, err
+	}
+	fs, err := parseTags(p.Get("tags"))
+	if err != nil {
+		return nil, bad("%v", err)
+	}
+	for _, f := range fs {
+		if err := f.compile(sv.s.seg); err != nil {
+			return nil, err
+		}
+	}
+	lim, err := p.num("limit", 200, 1, 2000)
+	if err != nil {
+		return nil, err
+	}
+	from, to := sv.s.time-86400, int64(math.MaxInt64)
+	for k, v := range map[string]*int64{"from": &from, "to": &to} {
+		if p.Get(k) != "" {
+			t, ok := parseTime(p.Get(k))
+			if !ok {
+				return nil, bad("%s je čas, třeba 2026-12-18T10:00:00Z nebo 24h", k)
+			}
+			*v = t
+		}
+	}
+	typ := p.Get("type")
+	full := p.Get("geometry") == "true"
+	type item struct {
+		Time   string                `json:"time"`
+		Action string                `json:"action"`
+		Type   string                `json:"type"`
+		ID     int64                 `json:"id"`
+		Lat    float64               `json:"lat"`
+		Lon    float64               `json:"lon"`
+		Tags   map[string][2]*string `json:"tags_changed,omitempty"`
+		Name   string                `json:"name,omitempty"`
+		Kind   string                `json:"kind,omitempty"`
+		Old    json.RawMessage       `json:"old,omitempty"`
+		New    json.RawMessage       `json:"new,omitempty"`
+		CS     int64                 `json:"changeset,omitempty"`
+	}
+	out, more := []item{}, false
+	dl := time.Now().Add(10 * time.Second)
+	n := 0
+	var e2 error
+	sv.s.hist.each(sv.s.hist.after(from), func(e HEntry) bool {
+		if e.Act == 255 {
+			return e.Time <= to
+		}
+		if n++; n&1023 == 0 && time.Now().After(dl) {
+			e2 = errTimeout
+			return false
+		}
+		t := typeName[e.Key>>62]
+		if e.Time > to {
+			return false
+		}
+		if box != nil && !box.hit(e.Box) || typ != "" && typ != t {
+			return true
+		}
+		a, b, err := sv.s.hist.load(e)
+		if err != nil {
+			e2 = err
+			return false
+		}
+		c := b
+		if c == nil {
+			c = a
+		}
+		if len(c.Tags) == 0 && (a == nil || len(a.Tags) == 0) && p.Get("untagged") != "true" {
+			return true
+		}
+		if len(fs) > 0 && !(matchAll(fs, c) || a != nil && matchAll(fs, a)) {
+			return true
+		}
+		if len(out) >= int(lim) {
+			more = true
+			return false
+		}
+		q := c.Box.center()
+		x := item{Time: iso(e.Time), Action: actName[e.Act], Type: t, ID: c.ID, Lat: float64(q.Lat) / 1e7, Lon: float64(q.Lon) / 1e7, Tags: tagDiff(a, b), Name: c.Get("name"), CS: c.CS}
+		for _, k := range kindKeys {
+			if v := c.Get(k); v != "" {
+				x.Kind = k + "=" + v
+				break
+			}
+		}
+		if full {
+			x.Old, x.New = objOut(a), objOut(b)
+		}
+		out = append(out, x)
+		return true
+	})
+	if e2 != nil {
+		return nil, e2
+	}
+	return map[string]any{"changes": out, "more": more, "available_from": iso(sv.s.seg0()), "attribution": attribution}, nil
+}
+
+// history spojí vlastní záznam s kompletní historií z OSM API. Jména přispěvatelů se nepředávají.
+func (sv *Server) history(p Params, r *http.Request) (any, error) {
+	t, id, err := pathObj(r)
+	if err != nil {
+		return nil, err
+	}
+	k := okey(t, id)
+	local := []any{}
+	sv.s.mu.RLock()
+	ver := int32(0)
+	if o := sv.s.Get(t, id); o != nil {
+		ver = o.Ver
+	}
+	sv.s.hist.each(0, func(e HEntry) bool {
+		if e.Act != 255 && e.Key == k {
+			if a, b, err := sv.s.hist.load(e); err == nil {
+				local = append(local, map[string]any{"time": iso(e.Time), "action": actName[e.Act], "tags_changed": tagDiff(a, b), "object": objOut(b)})
+			}
+		}
+		return true
+	})
+	sv.s.mu.RUnlock()
+	out := map[string]any{"type": typeName[t], "id": id, "local": local, "local_from": iso(sv.s.seg0()), "attribution": attribution}
+	if p.Get("full") == "false" {
+		return out, nil
+	}
+	ck := fmt.Sprintf("%d/%d/%d", t, id, ver)
+	if v, ok := sv.up.Load(ck); ok {
+		out["versions"] = v
+		return out, nil
+	}
+	select {
+	case sv.upSlots <- struct{}{}:
+		defer func() { <-sv.upSlots }()
+	case <-time.After(5 * time.Second):
+		return nil, apiErr{503, "historie je právě vytížená, zkus to za chvíli"}
+	}
+	b, err := fetchOnce(fmt.Sprintf("https://api.openstreetmap.org/api/0.6/%s/%d/history.json", typeName[t], id))
+	var doc struct {
+		Elements []map[string]any `json:"elements"`
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	if err != nil || d.Decode(&doc) != nil {
+		out["versions_error"] = "kompletní historie z openstreetmap.org teď není dostupná"
+		return out, nil
+	}
+	for _, e := range doc.Elements {
+		delete(e, "user")
+		delete(e, "uid")
+	}
+	n := 0
+	sv.up.Range(func(any, any) bool { n++; return true })
+	if n > 2000 {
+		sv.up.Clear()
+	}
+	sv.up.Store(ck, doc.Elements)
+	out["versions"] = doc.Elements
+	return out, nil
+}
+func (sv *Server) status(p Params, r *http.Request) (any, error) {
+	s := sv.s
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	disk := int64(0)
+	if d, err := os.ReadDir(s.seg.dir); err == nil {
+		for _, f := range d {
+			if i, err := f.Info(); err == nil {
+				disk += i.Size()
+			}
+		}
+	}
+	return map[string]any{"data_time": iso(s.time), "lag_s": time.Now().Unix() - s.time, "sequence": s.seq, "objects": s.seg.Meta.Objects, "nodes": s.seg.nodes.n, "live_changes": len(s.delta), "history_from": iso(s.seg0()), "history_entries": s.hist.n,
+		"routing": s.graph != nil, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
+}
+
+func (sv *Server) mux() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("/api/interpreter", sv.api(2, true, true, sv.ql))
+	m.HandleFunc("/v1/query", sv.api(2, true, true, sv.ql))
+	m.HandleFunc("/v1/search", sv.api(1, true, true, sv.search(false)))
+	m.HandleFunc("/v1/suggest", sv.api(.4, true, true, sv.search(true)))
+	m.HandleFunc("/v1/reverse", sv.api(1, true, true, sv.reverse))
+	m.HandleFunc("/v1/near", sv.api(1, true, true, sv.near))
+	m.HandleFunc("/v1/route", sv.api(1, true, true, sv.route))
+	m.HandleFunc("/v1/matrix", sv.api(5, true, true, sv.matrix))
+	m.HandleFunc("/v1/reach", sv.api(2, true, true, sv.reach))
+	m.HandleFunc("/v1/along", sv.api(3, true, true, sv.along))
+	m.HandleFunc("/v1/ask", sv.api(2, false, true, sv.ask))
+	m.HandleFunc("/v1/object/{type}/{id}", sv.api(1, true, true, sv.object))
+	m.HandleFunc("/v1/history/{type}/{id}", sv.api(3, false, false, sv.history))
+	m.HandleFunc("/v1/changes", sv.api(2, true, true, sv.changes))
+	m.HandleFunc("/v1/status", sv.api(.2, false, true, sv.status))
+	m.HandleFunc("/search", sv.api(1, true, true, sv.nomSearch))
+	m.HandleFunc("/reverse", sv.api(1, true, true, sv.nomReverse))
+	m.HandleFunc("/route/v1/", sv.api(1, true, true, sv.osrm))
+	page := func(f string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			b, _ := web.ReadFile("web/" + f)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Write(b)
+		}
+	}
+	m.HandleFunc("GET /{$}", page("index.html"))
+	m.HandleFunc("GET /docs", page("docs.html"))
+	m.HandleFunc("GET /assets/{f}", func(w http.ResponseWriter, r *http.Request) {
+		b, err := web.ReadFile("web/" + r.PathValue("f"))
+		if err != nil {
+			sv.fail(w, 404, "soubor tu není")
+			return
+		}
+		c := cached{typ: "text/css; charset=utf-8"}
+		if strings.HasSuffix(r.PathValue("f"), ".js") {
+			c.typ = "text/javascript; charset=utf-8"
+		}
+		var z bytes.Buffer
+		g := gzip.NewWriter(&z)
+		g.Write(b)
+		g.Close()
+		c.body = z.Bytes()
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		sv.send(w, r, c)
+	})
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		sv.fail(w, 404, "taková adresa tu není, přehled je na /docs")
+	})
+	return m
+}
+func serve(data, addr string, perMin float64, compactAt int, follow bool) {
+	s, err := openStore(data)
+	must(err)
+	sv := &Server{s: s, slots: make(chan struct{}, 2*runtime.GOMAXPROCS(0)+2), perMin: perMin, upSlots: make(chan struct{}, 2), started: time.Now()}
+	go func() {
+		g := buildGraph(s)
+		s.wm.Lock() // dávky, které přišly během stavby, graf nezná: zapracují se znovu
+		seq := s.seg0seq
+		var cs []Change
+		s.hist.since(seq, func(e HEntry, a, b *Obj) { cs = append(cs, Change{e.Key, e.Act, a, b}) })
+		g.update(s, cs)
+		s.lock()
+		s.graph = g
+		s.mu.Unlock()
+		s.wm.Unlock()
+		debug.FreeOSMemory()
+		log.Print("trasy připravené")
+	}()
+	if follow {
+		go s.follow(compactAt)
+	}
+	go func() {
+		for range time.Tick(10 * time.Minute) {
+			sv.limits.Range(func(k, v any) bool {
+				b := v.(*bucket)
+				b.mu.Lock()
+				if time.Since(b.t) > 5*time.Minute {
+					sv.limits.Delete(k)
+				}
+				b.mu.Unlock()
+				return true
+			})
+		}
+	}()
+	h := &http.Server{Addr: addr, Handler: sv.mux(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
+	log.Printf("GreenAPI běží na %s, data k %s", addr, iso(s.time))
+	log.Fatal(h.ListenAndServe())
+}
