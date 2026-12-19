@@ -19,10 +19,11 @@ const localBits = 12
 var shift = [levels3 + 1]uint{0, 0, 3, 6} // buňka úrovně l = číslo listu >> shift[l]
 
 type Edge struct {
-	To, Len uint32 // Len v decimetrech
-	F, B    Speeds
-	Way     uint16
-	I, J    uint16
+	To, Len  uint32 // Len v decimetrech
+	F, B     Speeds
+	Way      uint16
+	I, J     uint16
+	Up, Down uint8 // stoupání a klesání v metrech
 }
 type crossRef struct {
 	edge uint32
@@ -37,6 +38,14 @@ type Leaf struct {
 	edges []Edge
 	ways  []int64
 	cross []crossRef
+	attr  []WayAttr // vlastnosti cest pro volitelné parametry tras
+}
+
+// WayAttr má pevnou velikost, ukládá se přímo na disk.
+type WayAttr struct {
+	Flags                        uint32
+	Height, Width, Weight, Axle  uint8 // v decimetrech a půltunách, 0 = bez omezení
+	Length, Class, Smooth, Lanes uint8
 }
 type Cell struct {
 	v []uint32
@@ -324,7 +333,8 @@ func (n *Net) buildLeaf(s *Store, k int) *Leaf {
 	var crs []cr
 	for _, r := range roads {
 		w := uint16(len(l.ways))
-		l.ways = append(l.ways, r.o.ID)
+		l.ways, l.attr = append(l.ways, r.o.ID), append(l.attr, wayAttr(r.o))
+
 		last, length := -1, 0.0
 		for i := range r.o.Refs {
 			if i > 0 && r.o.Pts[i].Lat != noCoord && r.o.Pts[i-1].Lat != noCoord {
@@ -453,6 +463,33 @@ func (n *Net) buildLeaf(s *Store, k int) *Leaf {
 				adj[o.To] = append(adj[o.To], Edge{To: uint32(c), Len: o.Len, B: o.F, Way: o.Way, I: o.J, J: o.I})
 			}
 			adj = append(adj, nw)
+		}
+	}
+	if s.dem != nil {
+		hill := map[[3]uint16][2]uint8{}
+		for v := range adj {
+			for i := range adj[v] {
+				e := &adj[v][i]
+				k := [3]uint16{e.Way, e.I, e.J}
+				h, ok := hill[k]
+				if !ok {
+					o := roads[e.Way].o
+					p := slices.Clone(o.Pts[min(e.I, e.J) : max(e.I, e.J)+1])
+					var hs []float64
+					if o.Get("bridge") != "" || o.Get("tunnel") != "" { // model zná terén, ne vozovku
+						hs = []float64{s.dem.at(p[0]), s.dem.at(p[len(p)-1])}
+					} else {
+						_, hs = s.dem.sample(p, 60)
+					}
+					up, down := climb(hs, 2)
+					h = [2]uint8{uint8(min(255, math.Round(up))), uint8(min(255, math.Round(down)))}
+					if e.I > e.J {
+						h[0], h[1] = h[1], h[0]
+					}
+					hill[k], hill[[3]uint16{e.Way, e.J, e.I}] = h, [2]uint8{h[1], h[0]}
+				}
+				e.Up, e.Down = h[0], h[1]
+			}
 		}
 	}
 	for v := range adj {

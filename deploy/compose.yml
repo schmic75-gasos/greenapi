@@ -10,6 +10,6 @@ services:
       - "80:8080"
     environment:
       GOGC: "40"
-      GOMEMLIMIT: "2600MiB"
+      GOMEMLIMIT: "1800MiB"
       RATE_PER_MIN: "600"
       COMPACT_AT: "40000"

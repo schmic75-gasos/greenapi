@@ -18,4 +18,4 @@ if ! ls /data/seg-*/meta.json >/dev/null 2>&1; then
 elif [ ! -f /data/users.json ]; then # jména autorů se doplní na pozadí, server mezitím běží
   (get && authors; rm -f /data/cz.osm.pbf) &
 fi
-exec /app/greenapi serve /data
+exec /app/greenapi front /data

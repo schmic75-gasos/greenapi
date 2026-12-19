@@ -212,7 +212,7 @@
   "group": "Trasy",
   "path": "/v1/route",
   "title": "Trasa",
-  "desc": "Nejrychlejší trasa přes zadané body v daném pořadí. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Vrací úseky s pokyny a geometrii.",
+  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení.",
   "cost": 1,
   "params": [
    [
@@ -242,9 +242,195 @@
     "true",
     "false vynechá pokyny",
     ""
+   ],
+   [
+    "type",
+    "text",
+    "fastest",
+    "fastest, shortest (nejkratší) nebo balanced (kompromis)",
+    ""
+   ],
+   [
+    "avoid",
+    "text",
+    "",
+    "Čemu se vyhnout, když to jde: motorway, trunk, toll, ferry, unpaved, cobblestone, steps, tunnel, bridge, track, path, main (I. a II. třída), living_street, service, unlit",
+    "unpaved,main"
+   ],
+   [
+    "exclude",
+    "text",
+    "",
+    "Čím se nesmí jet vůbec, stejný seznam",
+    "motorway,toll"
+   ],
+   [
+    "prefer",
+    "text",
+    "",
+    "Čemu dát přednost: cycleway, paved, lit, quiet, path, unpaved, sidewalk",
+    "cycleway"
+   ],
+   [
+    "hills",
+    "číslo",
+    "0",
+    "0 až 10, jak moc se vyhýbat stoupání",
+    ""
+   ],
+   [
+    "speed",
+    "číslo",
+    "",
+    "Vlastní rychlost chůze nebo jízdy na kole po rovině v km/h",
+    "6"
+   ],
+   [
+    "max_speed",
+    "číslo",
+    "",
+    "Nejvyšší rychlost vozidla v km/h",
+    ""
+   ],
+   [
+    "bike",
+    "text",
+    "city",
+    "city, road, gravel, mtb nebo ebike",
+    ""
+   ],
+   [
+    "wheelchair",
+    "ano/ne",
+    "false",
+    "Bez schodů, se zpevněným povrchem a mírným sklonem",
+    ""
+   ],
+   [
+    "hgv",
+    "ano/ne",
+    "false",
+    "Nákladní vozidlo: zákazy hgv a nejvýš 80 km/h",
+    ""
+   ],
+   [
+    "height",
+    "číslo",
+    "",
+    "Výška vozidla v metrech",
+    "3.8"
+   ],
+   [
+    "width",
+    "číslo",
+    "",
+    "Šířka v metrech",
+    ""
+   ],
+   [
+    "length",
+    "číslo",
+    "",
+    "Délka v metrech",
+    ""
+   ],
+   [
+    "weight",
+    "číslo",
+    "",
+    "Hmotnost v tunách",
+    "12"
+   ],
+   [
+    "axle_load",
+    "číslo",
+    "",
+    "Zatížení nápravy v tunách",
+    ""
+   ],
+   [
+    "avoid_areas",
+    "text",
+    "",
+    "Kruhy, kterým se vyhnout: šířka,délka,poloměr v metrech;…",
+    ""
+   ],
+   [
+    "avoid_ways",
+    "text",
+    "",
+    "Čísla cest, kudy nejet",
+    ""
+   ],
+   [
+    "alternatives",
+    "celé číslo",
+    "1",
+    "Kolik variant vrátit, do 4",
+    "3"
+   ],
+   [
+    "optimize",
+    "ano/ne",
+    "false",
+    "Seřadí prostřední body, pořadí vrátí v order",
+    ""
+   ],
+   [
+    "roundtrip",
+    "ano/ne",
+    "false",
+    "Vrátí se na začátek",
+    ""
+   ],
+   [
+    "depart",
+    "text",
+    "now",
+    "Místní čas odjezdu, podle něj se počítá arrive",
+    ""
+   ],
+   [
+    "elevation",
+    "ano/ne",
+    "false",
+    "Přidá výškový profil, stoupání a klesání",
+    ""
+   ],
+   [
+    "details",
+    "ano/ne",
+    "false",
+    "Přidá složení trasy podle povrchu, druhu cest, osvětlení a hladkosti",
+    ""
    ]
   ],
-  "example": "/v1/route?points=49.7475,13.3776;49.4405,12.9305&profile=bike&geometry=none",
+  "example": "/v1/route?points=49.7475,13.3776;49.4405,12.9305&profile=bike&avoid=main,unpaved&details=true&geometry=none&steps=false",
+  "type": ""
+ },
+ {
+  "group": "Trasy",
+  "path": "/v1/elevation",
+  "title": "Nadmořská výška",
+  "desc": "Výška terénu v zadaných bodech. S line=true i profil podél čáry a součet stoupání a klesání. Model má rozlišení asi 30 m, takže nezná mosty, tunely ani drobné terénní hrany.",
+  "cost": 1,
+  "params": [
+   [
+    "points",
+    "text",
+    "!",
+    "1 až 2000 bodů šířka,délka oddělených středníkem",
+    "49.7475,13.3776;49.75,13.40"
+   ],
+   [
+    "line",
+    "ano/ne",
+    "false",
+    "true vrátí i profil",
+    ""
+   ]
+  ],
+  "example": "/v1/elevation?points=49.7475,13.3776;49.75,13.40&line=true",
   "type": ""
  },
  {
@@ -319,6 +505,83 @@
     "ano/ne",
     "false",
     "true počítá, odkud se dá na místo dostat",
+    ""
+   ],
+   [
+    "exclude",
+    "text",
+    "",
+    "Čím se nesmí jet vůbec, stejný seznam",
+    "motorway,toll"
+   ],
+   [
+    "speed",
+    "číslo",
+    "",
+    "Vlastní rychlost chůze nebo jízdy na kole po rovině v km/h",
+    "6"
+   ],
+   [
+    "max_speed",
+    "číslo",
+    "",
+    "Nejvyšší rychlost vozidla v km/h",
+    ""
+   ],
+   [
+    "bike",
+    "text",
+    "city",
+    "city, road, gravel, mtb nebo ebike",
+    ""
+   ],
+   [
+    "wheelchair",
+    "ano/ne",
+    "false",
+    "Bez schodů, se zpevněným povrchem a mírným sklonem",
+    ""
+   ],
+   [
+    "hgv",
+    "ano/ne",
+    "false",
+    "Nákladní vozidlo: zákazy hgv a nejvýš 80 km/h",
+    ""
+   ],
+   [
+    "height",
+    "číslo",
+    "",
+    "Výška vozidla v metrech",
+    "3.8"
+   ],
+   [
+    "width",
+    "číslo",
+    "",
+    "Šířka v metrech",
+    ""
+   ],
+   [
+    "length",
+    "číslo",
+    "",
+    "Délka v metrech",
+    ""
+   ],
+   [
+    "weight",
+    "číslo",
+    "",
+    "Hmotnost v tunách",
+    "12"
+   ],
+   [
+    "avoid_areas",
+    "text",
+    "",
+    "Kruhy, kterým se vyhnout: šířka,délka,poloměr v metrech;…",
     ""
    ]
   ],
@@ -574,6 +837,34 @@
     "text",
     "teď",
     "Konec ve stejném zápisu",
+    ""
+   ],
+   [
+    "tags",
+    "text",
+    "",
+    "Podmínky na tagy, viz zápis filtrů",
+    "amenity=cafe|bar"
+   ],
+   [
+    "type",
+    "text",
+    "",
+    "node, way nebo relation",
+    ""
+   ],
+   [
+    "action",
+    "text",
+    "",
+    "create, modify, delete nebo geometry (posun uzlů cesty)",
+    ""
+   ],
+   [
+    "user",
+    "text",
+    "",
+    "Jméno přispěvatele",
     ""
    ]
   ],

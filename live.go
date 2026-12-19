@@ -669,23 +669,32 @@ func (s *Store) catchUp(limit int) (int, error) {
 	return done, nil
 }
 func (s *Store) follow(compactAt int) {
-	var busy atomic.Bool
+
 	for {
+		s.followMu.Lock()
+		if s.paused.Load() {
+			s.followMu.Unlock()
+			time.Sleep(time.Second)
+			continue
+		}
 		t0 := time.Now()
-		n, err := s.catchUp(1 << 30)
+		n, err := s.catchUp(500) // po částech, aby šlo zápis kdykoli pozastavit
 		if err != nil {
 			log.Printf("aktualizace: %v", err)
 		} else if n > 1 {
 			log.Printf("doplněno %d minut za %s, dávka %d", n, time.Since(t0).Round(time.Second), s.seq)
 		}
-		if len(s.delta)+len(s.nloc) > compactAt && busy.CompareAndSwap(false, true) {
+		if len(s.delta)+len(s.nloc) > compactAt && s.compacting.CompareAndSwap(false, true) {
 			go func() { // aktualizace mezitím běží dál
-				defer busy.Store(false)
+				defer s.compacting.Store(false)
 				if err := s.compact(); err != nil {
 					log.Printf("slučování: %v", err)
 				}
 			}()
 		}
-		time.Sleep(20 * time.Second)
+		s.followMu.Unlock()
+		if n < 500 {
+			time.Sleep(20 * time.Second)
+		}
 	}
 }

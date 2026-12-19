@@ -587,9 +587,21 @@ func (s *Store) saveTrend() {
 	}
 	s.trend = append(s.trend, t)
 }
-func (s *Store) keepStats() {
+
+// openStats načte uložené statistiky, jinak je spočítá.
+func (s *Store) openStats() {
 	s.loadTrend()
-	s.buildStats(max(1, runtime.GOMAXPROCS(0)-1))
+	t0 := time.Now()
+	if err := s.loadStats(s.dir + "/stats.bin"); err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("statistiky se spočítají znovu: %v", err)
+		}
+		s.buildStats(max(1, runtime.GOMAXPROCS(0)-1))
+		return
+	}
+	log.Printf("statistiky načtené za %s", time.Since(t0).Round(time.Millisecond))
+}
+func (s *Store) keepStats() {
 	s.saveTrend()
 	for {
 		n := time.Now().In(zonePrague)
@@ -598,8 +610,12 @@ func (s *Store) keepStats() {
 			next = next.AddDate(0, 0, 1)
 		}
 		time.Sleep(time.Until(next))
+		if s.paused.Load() {
+			return
+		}
 		s.buildStats(1)
 		s.saveTrend()
+		s.snapshot()
 	}
 }
 

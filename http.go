@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -24,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -455,21 +458,31 @@ type routeLeg struct {
 	Steps    []any   `json:"steps,omitempty"`
 }
 
-func (sv *Server) routePts(pts []Pt, prof int, steps bool) (legs []routeLeg, geom []Pt, snaps []*Snap, err error) {
+func (sv *Server) routePts(pts []Pt, prof int, steps bool) ([]routeLeg, []Pt, []*Snap, error) {
+	legs, geom, snaps, _, err := sv.routeFor(pts, prof, steps, nil)
+	return legs, geom, snaps, err
+}
+func (sv *Server) snapAll(pts []Pt, prof int) (snaps []*Snap, err error) {
 	if err = sv.graphReady(); err != nil {
 		return
 	}
 	for _, q := range pts {
 		x := sv.s.snap(q, prof, 5000)
 		if x == nil {
-			return nil, nil, nil, errNoSnap
+			return nil, errNoSnap
 		}
 		snaps = append(snaps, x)
 	}
+	return
+}
+func (sv *Server) routeFor(pts []Pt, prof int, steps bool, opt *RouteOpt) (legs []routeLeg, geom []Pt, snaps []*Snap, raw []*Leg, err error) {
+	if snaps, err = sv.snapAll(pts, prof); err != nil {
+		return
+	}
 	for i := 1; i < len(snaps); i++ {
-		l, e := sv.s.leg(snaps[i-1], snaps[i], prof)
+		l, e := sv.s.legFor(snaps[i-1], snaps[i], prof, opt)
 		if e != nil {
-			return nil, nil, nil, e
+			return nil, nil, nil, nil, e
 		}
 		rl := routeLeg{Distance: round(l.M, 1), Duration: round(l.Sec, 1)}
 		if steps {
@@ -477,11 +490,92 @@ func (sv *Server) routePts(pts []Pt, prof int, steps bool) (legs []routeLeg, geo
 				rl.Steps = append(rl.Steps, map[string]any{"turn": st.Turn, "name": st.Name, "distance_m": round(st.M, 0), "duration_s": round(st.Sec, 0), "lat": float64(st.At.Lat) / 1e7, "lon": float64(st.At.Lon) / 1e7})
 			}
 		}
-		legs = append(legs, rl)
-		geom = append(geom, l.Geom...)
+		legs, raw = append(legs, rl), append(raw, l)
+		if len(geom) > 0 {
+			geom = append(geom, l.Geom[1:]...)
+		} else {
+			geom = append(geom, l.Geom...)
+		}
 	}
 	return
 }
+
+// order seřadí prostřední body tak, aby byla cesta co nejkratší. Začátek a konec zůstávají.
+func (sv *Server) order(pts []Pt, prof int) ([]int, error) {
+	snaps, err := sv.snapAll(pts, prof)
+	if err != nil {
+		return nil, err
+	}
+	n, k := sv.s.graph.net.Load(), len(pts)
+	to := make([][]seed, k)
+	for i, x := range snaps {
+		to[i] = n.seeds(x, prof, 1)
+	}
+	d := make([][]float64, k)
+	for i, x := range snaps {
+		d[i] = make([]float64, k)
+		for j, t := range n.many(prof, 0, n.seeds(x, prof, 0), to) {
+			d[i][j] = float64(t)
+		}
+	}
+	path := make([]int, 0, k) // nejbližší soused, pak vylepšování přesunem a otočením úseků
+	left := map[int]bool{}
+	for i := 1; i < k-1; i++ {
+		left[i] = true
+	}
+	path = append(path, 0)
+	for len(left) > 0 {
+		at, best := path[len(path)-1], -1
+		for i := 1; i < k-1; i++ {
+			if left[i] && (best < 0 || d[at][i] < d[at][best]) {
+				best = i
+			}
+		}
+		path = append(path, best)
+		delete(left, best)
+	}
+	path = append(path, k-1)
+	total := func(p []int) (t float64) {
+		for i := 1; i < len(p); i++ {
+			t += d[p[i-1]][p[i]]
+		}
+		return
+	}
+	for again := true; again; {
+		again = false
+		for i := 1; i < k-1; i++ {
+			for j := 1; j < k-1; j++ {
+				if i == j {
+					continue
+				}
+				a := slices.Clone(path)
+				x := a[i]
+				a = slices.Insert(slices.Delete(a, i, i+1), j, x)
+				b := slices.Clone(path)
+				slices.Reverse(b[min(i, j) : max(i, j)+1])
+				for _, c := range [][]int{a, b} {
+					if total(c) < total(path)-1 {
+						path, again = c, true
+					}
+				}
+			}
+		}
+	}
+	return path, nil
+}
+
+type routeOut struct {
+	Distance float64                       `json:"distance_m"`
+	Duration float64                       `json:"duration_s"`
+	Arrive   string                        `json:"arrive,omitempty"`
+	Up       *float64                      `json:"climb_m,omitempty"`
+	Down     *float64                      `json:"descent_m,omitempty"`
+	Legs     []routeLeg                    `json:"legs"`
+	Mix      map[string]map[string]float64 `json:"composition_m,omitempty"`
+	Elev     [][2]float64                  `json:"elevation,omitempty"`
+	Geometry any                           `json:"geometry,omitempty"`
+}
+
 func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	pts, err := p.pts("points", 2, 25)
 	if err != nil {
@@ -491,26 +585,174 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	legs, geom, _, err := sv.routePts(pts, prof, p.Get("steps") != "false")
+	opt, err := p.routeOpts(prof)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"profile": profName[prof], "legs": legs, "attribution": attribution}
-	d, t := 0.0, 0.0
-	for _, l := range legs {
-		d, t = d+l.Distance, t+l.Duration
+	alts, err := p.num("alternatives", 1, 1, 4)
+	if err != nil {
+		return nil, err
 	}
-	out["distance_m"], out["duration_s"] = round(d, 1), round(t, 1)
-	switch p.Get("geometry") {
-	case "", "geojson":
-		out["geometry"] = lineString(geom)
-	case "polyline":
-		out["geometry"] = polyline(geom, 1e5)
-	case "polyline6":
-		out["geometry"] = polyline(geom, 1e6)
-	case "none":
-	default:
+	gf := p.Get("geometry")
+	if !slices.Contains([]string{"", "geojson", "polyline", "polyline6", "none"}, gf) {
 		return nil, bad("geometry je geojson, polyline, polyline6 nebo none")
+	}
+	depart := time.Now().In(zonePrague)
+	if v := p.Get("depart"); v != "" && v != "now" {
+		if depart, err = time.ParseInLocation("2006-01-02T15:04", v, zonePrague); err != nil {
+			return nil, bad("depart je místní čas 2026-12-24T18:00")
+		}
+	}
+	if p.Get("roundtrip") == "true" {
+		pts = append(pts, pts[0])
+	}
+	var order []int
+	if p.Get("optimize") == "true" && len(pts) > 3 {
+		if order, err = sv.order(pts, prof); err != nil {
+			return nil, err
+		}
+		q := make([]Pt, len(pts))
+		for i, k := range order {
+			q[i] = pts[k]
+		}
+		pts = q
+	}
+	withElev := p.Get("elevation") == "true"
+	if withElev && sv.s.dem == nil {
+		return nil, apiErr{503, "výšky se ještě stahují, zkus to za pár minut"}
+	}
+	build := func(o *RouteOpt) (x routeOut, ways map[int64]float64, err error) {
+		legs, geom, _, raw, err := sv.routeFor(pts, prof, p.Get("steps") != "false", o)
+		if err != nil {
+			return
+		}
+		x.Legs, ways = legs, map[int64]float64{}
+		mix := map[string]map[string]float64{}
+		for i, l := range legs {
+			x.Distance, x.Duration = x.Distance+l.Distance, x.Duration+l.Duration
+			for w, m := range raw[i].Ways {
+				ways[w] += m
+			}
+			for k, v := range raw[i].Mix {
+				if mix[k] == nil {
+					mix[k] = map[string]float64{}
+				}
+				for a, m := range v {
+					mix[k][a] += m
+				}
+			}
+		}
+		x.Distance, x.Duration = round(x.Distance, 1), round(x.Duration, 1)
+		x.Arrive = depart.Add(time.Duration(x.Duration * float64(time.Second))).Format("2006-01-02T15:04")
+		if p.Get("details") == "true" {
+			for _, v := range mix {
+				for a := range v {
+					v[a] = round(v[a], 0)
+				}
+			}
+			x.Mix = mix
+		}
+		if withElev {
+			x.Elev, x.Up, x.Down = sv.s.profile(geom)
+		}
+		switch gf {
+		case "", "geojson":
+			x.Geometry = lineString(geom)
+		case "polyline":
+			x.Geometry = polyline(geom, 1e5)
+		case "polyline6":
+			x.Geometry = polyline(geom, 1e6)
+		}
+		return
+	}
+	use := opt
+	if !opt.active {
+		use = nil
+	}
+	best, ways, err := build(use)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"profile": profName[prof], "attribution": attribution, "distance_m": best.Distance, "duration_s": best.Duration, "arrive": best.Arrive, "legs": best.Legs}
+	if best.Geometry != nil {
+		out["geometry"] = best.Geometry
+	}
+	if best.Mix != nil {
+		out["composition_m"] = best.Mix
+	}
+	if best.Elev != nil {
+		out["elevation"], out["climb_m"], out["descent_m"] = best.Elev, best.Up, best.Down
+	}
+	if order != nil {
+		out["order"] = order
+	}
+	if alts > 1 { // použité cesty se postupně zdražují, až vyjde dostatečně jiná trasa
+		found, used := []routeOut{}, []map[int64]float64{ways}
+		o := *opt
+		o.seen = map[int64]float64{}
+		for try := 0; try < int(alts)+3 && len(found) < int(alts)-1; try++ {
+			for w := range used[len(used)-1] {
+				o.seen[w] = max(1, o.seen[w]) * 1.45
+			}
+			x, w, err := build(&o)
+			if err != nil {
+				break
+			}
+			used = append(used, w)
+			if x.Duration > best.Duration*1.6+120 {
+				break
+			}
+			differ := true
+			for _, u := range used[:len(used)-1] {
+				same := 0.0
+				for k, m := range w {
+					same += min(m, u[k])
+				}
+				differ = differ && same < .75*x.Distance
+			}
+			if differ {
+				found = append(found, x)
+			}
+		}
+		out["alternatives"] = found
+	}
+	return out, nil
+}
+
+// profile vrátí nejvýš 400 bodů [vzdálenost, výška] a celkové stoupání a klesání.
+func (s *Store) profile(geom []Pt) (out [][2]float64, up, down *float64) {
+	every := max(30, lineLen(geom)/400)
+	dist, h := s.dem.sample(slices.Clone(geom), every)
+	out = [][2]float64{}
+	for i := range h {
+		if !math.IsNaN(h[i]) {
+			out = append(out, [2]float64{round(dist[i], 0), round(h[i], 1)})
+		}
+	}
+	_, fine := s.dem.sample(slices.Clone(geom), 60)
+	u, d := climb(fine, 3)
+	u, d = round(u, 0), round(d, 0)
+	return out, &u, &d
+}
+func (sv *Server) elevation(p Params, r *http.Request) (any, error) {
+	if sv.s.dem == nil {
+		return nil, apiErr{503, "výšky se ještě stahují, zkus to za pár minut"}
+	}
+	pts, err := p.pts("points", 1, 2000)
+	if err != nil {
+		return nil, err
+	}
+	hs := make([]*float64, len(pts))
+	for i, q := range pts {
+		if h := sv.s.dem.at(q); !math.IsNaN(h) {
+			v := round(h, 1)
+			hs[i] = &v
+		}
+	}
+	out := map[string]any{"elevations_m": hs, "source": "Terrain Tiles (SRTM, EU-DEM), asi 30 m"}
+	if p.Get("line") == "true" && len(pts) > 1 {
+		out["profile"], out["climb_m"], out["descent_m"] = sv.s.profile(pts)
+		out["distance_m"] = round(lineLen(pts), 1)
 	}
 	return out, nil
 }
@@ -634,7 +876,16 @@ func (sv *Server) reach(p Params, r *http.Request) (any, error) {
 		lim = append(lim, f)
 	}
 	slices.Sort(lim)
-	ras, err := sv.s.reachable(at, prof, lim[len(lim)-1]*60, p.Get("reverse") == "true")
+	opt, err := p.routeOpts(prof)
+	if err != nil {
+		return nil, err
+	}
+	if !opt.active {
+		opt = nil
+	} else if opt.kind != "fastest" || opt.avoid|opt.prefer != 0 || opt.hills > 0 {
+		return nil, bad("dosah umí jen parametry, které mění čas nebo zakazují cesty (exclude, speed, bike, rozměry…), ne avoid, prefer, hills a type")
+	}
+	ras, err := sv.s.reachableFor(at, prof, lim[len(lim)-1]*60, p.Get("reverse") == "true", opt)
 	if err != nil {
 		return nil, err
 	}
@@ -1013,6 +1264,7 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/reverse", sv.api(1, true, true, sv.reverse))
 	m.HandleFunc("/v1/near", sv.api(1, true, true, sv.near))
 	m.HandleFunc("/v1/route", sv.api(1, true, true, sv.route))
+	m.HandleFunc("/v1/elevation", sv.api(1, true, true, sv.elevation))
 	m.HandleFunc("/v1/matrix", sv.api(5, true, true, sv.matrix))
 	m.HandleFunc("/v1/reach", sv.api(2, true, true, sv.reach))
 	m.HandleFunc("/v1/along", sv.api(3, true, true, sv.along))
@@ -1087,22 +1339,29 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	s, err := openStore(data)
 	must(err)
 	sv := &Server{s: s, slots: make(chan struct{}, 2*runtime.GOMAXPROCS(0)+2), perMin: perMin, upSlots: make(chan struct{}, 2), started: time.Now()}
-	go func() {
-		g := buildGraph(s)
-		s.wm.Lock() // dávky, které přišly během stavby, graf nezná: zapracují se znovu
-		seq := s.seg0seq
-		var cs []Change
-		s.hist.since(seq, func(e HEntry, a, b *Obj) { cs = append(cs, Change{e.Key, e.Act, a, b}) })
-		g.update(s, cs)
-		s.lock()
-		s.graph = g
-		s.mu.Unlock()
-		s.wm.Unlock()
+	handover := os.Getenv("HANDOVER") != ""
+	load := func() {
+		s.openGraph()
+		s.openStats()
 		debug.FreeOSMemory()
-		log.Print("trasy připravené")
-		s.keepStats()
-
-	}()
+	}
+	if handover { // stará verze zatím obsluhuje dotazy, nová se ozve až hotová
+		s.users.Store(openUsers(data))
+		if os.Getenv("DEM") != "0" && fetchDEM(data) > 0 {
+			s.dem = openDEM(data)
+		}
+		load()
+		go s.keepStats()
+	} else {
+		go func() {
+			load() // trasy hned, výšky se případně stáhnou na pozadí a použijí se po příští výměně verze
+			s.snapshot()
+			if os.Getenv("DEM") != "0" && fetchDEM(data) > 0 {
+				log.Print("výšky stažené, použijí se po příští výměně verze")
+			}
+			s.keepStats()
+		}()
+	}
 	if follow {
 		go s.follow(compactAt)
 	}
@@ -1122,5 +1381,46 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	}()
 	h := &http.Server{Addr: addr, Handler: sv.mux(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 	log.Printf("GreenAPI běží na %s, data k %s", addr, iso(s.time))
-	log.Fatal(h.ListenAndServe())
+	ln, err := listen(addr)
+	must(err)
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGTERM, syscall.SIGINT)
+	done := make(chan struct{})
+	var draining, handed atomic.Bool
+	mux := h.Handler
+	h.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if draining.Load() {
+			w.Header().Set("Connection", "close")
+		}
+		mux.ServeHTTP(w, r)
+	})
+	go func() {
+		for x := range sig {
+			switch x {
+			case syscall.SIGUSR1:
+				s.pause()
+				handed.Store(true)
+				tell("paused")
+			case syscall.SIGUSR2:
+				s.paused.Store(false)
+				handed.Store(false)
+			default: // dokončí rozpracované odpovědi
+				draining.Store(true) // nová spojení bere nástupce, stávající klienti dostanou Connection: close
+				ln.Close()
+				if handed.Load() {
+					time.Sleep(4 * time.Second)
+				}
+				ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+				h.Shutdown(ctx)
+				stop()
+				close(done)
+				return
+			}
+		}
+	}()
+	tell("ready")
+	if err = h.Serve(ln); err != http.ErrServerClosed && !draining.Load() {
+		log.Fatal(err)
+	}
+	<-done
 }

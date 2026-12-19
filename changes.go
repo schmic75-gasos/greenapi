@@ -175,6 +175,16 @@ func (sv *Server) changePoints(p Params, r *http.Request) (any, error) {
 	}
 	from = max(from, sv.s.seg0())
 	const limit = 60000
+	fs, e := parseTags(p.Get("tags"))
+	if e != nil {
+		return nil, bad("%v", e)
+	}
+	for _, f := range fs {
+		if err = f.compile(sv.s.seg); err != nil {
+			return nil, err
+		}
+	}
+	who, act, typ := p.Get("user"), p.Get("action"), p.Get("type")
 	pts, skipped, dl, n := [][4]float64{}, 0, time.Now().Add(12*time.Second), 0
 	var e2 error
 	sv.s.hist.each(sv.s.hist.after(from), func(e HEntry) bool {
@@ -192,8 +202,11 @@ func (sv *Server) changePoints(p Params, r *http.Request) (any, error) {
 			e2 = errTimeout
 			return false
 		}
+		if act != "" && act != actName[e.Act] || typ != "" && typ != typeName[e.Key>>62] || who != "" && e.Act > 2 {
+			return true
+		}
 		t := e.Time
-		if e.Act != 4 {
+		if e.Act != 4 || len(fs) > 0 {
 			a, b, err := sv.s.hist.load(e)
 			if err != nil {
 				e2 = err
@@ -204,7 +217,10 @@ func (sv *Server) changePoints(p Params, r *http.Request) (any, error) {
 			} else if b.TS > from && b.TS <= e.Time { // přesný čas úpravy místo času minutové dávky
 				t = b.TS
 			}
-			if e.Key>>62 == uint64(NODE) && len(b.Tags) == 0 {
+			if e.Key>>62 == uint64(NODE) && len(b.Tags) == 0 || who != "" && sv.s.user(b.CS) != who {
+				return true
+			}
+			if len(fs) > 0 && !matchAll(fs, b) && (a == nil || !matchAll(fs, a)) {
 				return true
 			}
 		}

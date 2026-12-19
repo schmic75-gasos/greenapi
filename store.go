@@ -17,34 +17,38 @@ import (
 
 // Store = neměnný segment + živá vrstva posledních změn v paměti.
 type Store struct {
-	mu      sync.RWMutex
-	wm      sync.Mutex // drží ho jediný zapisovatel (dávka změn nebo výměna segmentu)
-	dir     string
-	seg     *Segment
-	dead    []uint64        // objekty segmentu nahrazené novější verzí
-	delta   map[uint64]*Obj // nil = smazáno
-	nloc    map[int64]Pt
-	dterm   map[uint64][]*Obj
-	grid    map[[2]int32][]*Obj
-	big     []*Obj
-	adm     *Admins
-	seq     int64
-	time    int64
-	hist    *History
-	polys   sync.Map
-	graph   *Graph
-	gen     int64
-	waiting atomic.Bool // zapisovatel čeká, stavba grafu mu uhne
-	region  *Poly
-	segMu   sync.RWMutex // čtení: někdo prochází segment bez zámku dat, zápis: výměna segmentu
-	stats   atomic.Pointer[Stats]
-	trend   []Trend
-	trendMu sync.RWMutex
-	contrib *Contrib
-	users   atomic.Pointer[Users]
+	mu         sync.RWMutex
+	wm         sync.Mutex // drží ho jediný zapisovatel (dávka změn nebo výměna segmentu)
+	dir        string
+	seg        *Segment
+	dead       []uint64        // objekty segmentu nahrazené novější verzí
+	delta      map[uint64]*Obj // nil = smazáno
+	nloc       map[int64]Pt
+	dterm      map[uint64][]*Obj
+	grid       map[[2]int32][]*Obj
+	big        []*Obj
+	adm        *Admins
+	seq        int64
+	time       int64
+	hist       *History
+	polys      sync.Map
+	graph      *Graph
+	gen        int64
+	paused     atomic.Bool // předání provozu: tento proces už nezapisuje
+	compacting atomic.Bool
+	followMu   sync.Mutex
+	waiting    atomic.Bool // zapisovatel čeká, stavba grafu mu uhne
+	region     *Poly
+	segMu      sync.RWMutex // čtení: někdo prochází segment bez zámku dat, zápis: výměna segmentu
+	stats      atomic.Pointer[Stats]
+	trend      []Trend
+	trendMu    sync.RWMutex
+	contrib    *Contrib
+	users      atomic.Pointer[Users]
 
 	upd atomic.Pointer[Update]
 
+	dem       *DEM
 	regionTry time.Time
 	seg0seq   int64 // dávka, ve které byl program spuštěn
 }
@@ -89,6 +93,7 @@ func openStore(data string) (*Store, error) {
 	if s.contrib, err = openContrib(data); err != nil {
 		return nil, err
 	}
+	s.dem = openDEM(data)
 	authorOf = func(cs int64) (string, int64) { n := s.user(cs); return n, s.uid(n) }
 	s.seg0seq = s.seq
 

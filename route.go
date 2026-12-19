@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 )
 
 // ---- Přichycení bodu k nejbližší sjízdné cestě
@@ -67,7 +68,8 @@ func (s *Store) snap(p Pt, prof int, maxM float64) *Snap {
 }
 
 // seeds najde nejbližší vrcholy grafu na obě strany od přichyceného bodu.
-func (n *Net) seeds(sn *Snap, prof, dir int) (out []seed) {
+func (n *Net) seeds(sn *Snap, prof, dir int) []seed { return n.seedsFor(sn, prof, dir, nil) }
+func (n *Net) seedsFor(sn *Snap, prof, dir int, o *RouteOpt) (out []seed) {
 	for wi, w := range sn.ways {
 		add := func(i, step int, sp uint8, first float64) {
 			if sp == 0 {
@@ -79,7 +81,15 @@ func (n *Net) seeds(sn *Snap, prof, dir int) (out []seed) {
 					d += distM(w.o.Pts[j], w.o.Pts[j-step])
 				}
 				if v, ok := n.vertex(w.o.Refs[j], w.o.Pts[j]); ok {
-					out = append(out, seed{v, uint32(d*3600/float64(sp)) + uint32(w.d*720), wi, j})
+					c := d * 3600 / float64(sp)
+					if o != nil {
+						a := wayAttr(w.o)
+						if c, _ = o.price(sp, uint32(d*10), &a, w.o.ID, 0, 0); c >= inf {
+							return
+						}
+						c = math.Ceil(c)
+					}
+					out = append(out, seed{v, uint32(c) + uint32(w.d*720), wi, j})
 					return
 				}
 			}
@@ -140,6 +150,7 @@ type search struct {
 	mark [levels3 + 1][]bool
 	lab  [2]labels
 	h    [2]heap
+	cust *RouteOpt
 	best uint32 // dosud nejlepší celá trasa, delší větve se nerozvíjejí
 	Work int
 }
@@ -148,7 +159,7 @@ var pool = sync.Pool{New: func() any { return &search{} }}
 
 func newSearch(n *Net, prof int) *search {
 	q := pool.Get().(*search)
-	q.n, q.prof, q.Work, q.best = n, prof, 0, inf
+	q.n, q.prof, q.Work, q.best, q.cust = n, prof, 0, inf, nil
 	for l := 1; l <= levels3; l++ {
 		if len(q.mark[l]) != len(n.cells[l]) {
 			q.mark[l] = make([]bool, len(n.cells[l]))
@@ -203,7 +214,7 @@ func (q *search) step(dir int, flat bool) (v, d uint32, ok bool) {
 			if e.To == inf || lvl > 0 && e.To>>localBits>>shift[lvl] == cell {
 				continue
 			}
-			if w := cost(&e, q.prof, dir); w != inf {
+			if w := q.weigh(v, &e, dir); w != inf {
 				q.relax(dir, v, e.To, d+w, 0)
 			}
 		}
@@ -225,6 +236,12 @@ func (q *search) step(dir int, flat bool) (v, d uint32, ok bool) {
 		return v, d, true
 	}
 	return 0, 0, false
+}
+func (q *search) weigh(v uint32, e *Edge, dir int) uint32 {
+	if q.cust != nil {
+		return q.cust.edgeCost(q.n, v, e, dir)
+	}
+	return cost(e, q.prof, dir)
 }
 func (q *search) relax(dir int, from, to, d uint32, kind uint8) {
 	if d >= q.best {
@@ -388,6 +405,9 @@ type Leg struct {
 	Geom   []Pt
 	Steps  []Step
 	Work   int
+	Cost   uint32
+	Ways   map[int64]float64             // délka po jednotlivých cestách
+	Mix    map[string]map[string]float64 // složení trasy: povrch, druh cesty, osvětlení
 }
 type Step struct {
 	Name, Turn string
@@ -395,9 +415,33 @@ type Step struct {
 	At         Pt
 }
 
-func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
+func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) { return s.legFor(a, b, prof, nil) }
+
+// legFor najde trasu mezi dvěma body, s opt podle vlastních přání.
+func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 	n := s.graph.net.Load()
-	out := &Leg{}
+	out := &Leg{Ways: map[int64]float64{}, Mix: map[string]map[string]float64{"surface": {}, "highway": {}, "lit": {}, "smoothness": {}}}
+	count := func(o *Obj, m float64) {
+		out.Ways[o.ID] += m
+		for k, v := range out.Mix {
+			x := o.Get(k)
+			if x == "" {
+				x = "?"
+				if k == "highway" {
+					x = "ferry"
+				}
+			}
+			v[x] += m
+		}
+	}
+	secs := func(o *Obj, m float64, sp uint8, up, down uint8) float64 {
+		if opt == nil {
+			return m * 3.6 / float64(max(sp, 1))
+		}
+		at := wayAttr(o)
+		_, ms := opt.price(max(sp, 1), uint32(m*10), &at, 0, up, down)
+		return ms / 1000
+	}
 	// Oba body na stejném úseku téže cesty
 	for _, x := range a.ways {
 		for _, y := range b.ways {
@@ -411,6 +455,11 @@ func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
 			}
 			lo, hi := min(x.i, y.i)+1, max(x.i, y.i)
 			direct := sp > 0
+			if direct && opt != nil {
+				at := wayAttr(x.o)
+				c, _ := opt.price(sp, 10, &at, x.o.ID, 0, 0)
+				direct = c < inf && len(opt.areas) == 0
+			}
 			for k := lo; k <= hi && direct; k++ {
 				if _, v := n.vertex(x.o.Refs[k], x.o.Pts[k]); v {
 					direct = false
@@ -429,16 +478,32 @@ func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
 			}
 			out.Geom = append(out.Geom, y.at)
 			out.M = lineLen(out.Geom)
-			out.Sec = out.M * 3.6 / float64(sp)
+			out.Sec = secs(x.o, out.M, sp, 0, 0)
+			count(x.o, out.M)
 			out.Steps = []Step{{Name: wayName(x.o), Turn: "start", M: out.M, Sec: out.Sec, At: x.at}}
 			return out, nil
 		}
 	}
-	sa, sb := n.seeds(a, prof, 0), n.seeds(b, prof, 1)
-	q := newSearch(n, prof)
-	defer pool.Put(q)
-	_, hops, first, last := q.route(sa, sb)
-	out.Work = q.Work
+	sa, sb := n.seedsFor(a, prof, 0, opt), n.seedsFor(b, prof, 1, opt)
+	if len(sa) == 0 || len(sb) == 0 {
+		return nil, errNoRoute
+	}
+	var hops []hop
+	var first, last uint32
+	if opt == nil {
+		q := newSearch(n, prof)
+		defer pool.Put(q)
+		out.Cost, hops, first, last = q.route(sa, sb)
+		out.Work = q.Work
+	} else {
+		var err error
+		if out.Cost, hops, first, last, out.Work, err = n.custom(opt, sa, sb, time.Now().Add(12*time.Second)); err != nil {
+			return nil, err
+		}
+		if out.Cost == inf {
+			return nil, errNoRoute
+		}
+	}
 	if hops == nil && first == last && first == 0 {
 		return nil, errNoRoute
 	}
@@ -451,9 +516,10 @@ func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
 		}
 		return
 	}
-	add := func(o *Obj, pts []Pt, sp uint8) {
+	add := func(o *Obj, pts []Pt, sp uint8, up, down uint8) {
 		m := lineLen(pts)
-		sec := m * 3.6 / float64(max(sp, 1))
+		sec := secs(o, m, sp, up, down)
+		count(o, m)
 		name := wayName(o)
 		k := len(out.Steps)
 		turn := "start"
@@ -477,12 +543,12 @@ func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
 	pts := []Pt{w.at}
 	if x.ref > w.i {
 		pts = append(pts, w.o.Pts[w.i+1:x.ref+1]...)
-		add(w.o, pts, w.f[prof])
+		add(w.o, pts, w.f[prof], 0, 0)
 	} else {
 		for k := w.i; k >= x.ref; k-- {
 			pts = append(pts, w.o.Pts[k])
 		}
-		add(w.o, pts, w.b[prof])
+		add(w.o, pts, w.b[prof], 0, 0)
 	}
 	for _, h := range hops {
 		id := n.leaves[h.from>>localBits].ways[h.e.Way]
@@ -495,7 +561,7 @@ func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
 		if i > j {
 			slices.Reverse(p)
 		}
-		add(o, p, h.e.F[prof])
+		add(o, p, h.e.F[prof], h.e.Up, h.e.Down)
 	}
 	y := best(sb, last)
 	w = b.ways[y.via]
@@ -504,9 +570,9 @@ func (s *Store) leg(a, b *Snap, prof int) (*Leg, error) {
 		for k := y.ref; k > w.i; k-- {
 			pts = append(pts, w.o.Pts[k])
 		}
-		add(w.o, append(pts, w.at), w.b[prof])
+		add(w.o, append(pts, w.at), w.b[prof], 0, 0)
 	} else {
-		add(w.o, append(slices.Clone(w.o.Pts[y.ref:w.i+1]), w.at), w.f[prof])
+		add(w.o, append(slices.Clone(w.o.Pts[y.ref:w.i+1]), w.at), w.f[prof], 0, 0)
 	}
 	return out, nil
 }
@@ -569,6 +635,9 @@ func (r *Raster) at(p Pt) uint32 {
 	return r.c[y*r.w+x]
 }
 func (s *Store) reachable(p Pt, prof int, sec float64, back bool) (*Raster, error) {
+	return s.reachableFor(p, prof, sec, back, nil)
+}
+func (s *Store) reachableFor(p Pt, prof int, sec float64, back bool, opt *RouteOpt) (*Raster, error) {
 	sn := s.snap(p, prof, 2000)
 	if sn == nil {
 		return nil, errNoSnap
@@ -580,7 +649,8 @@ func (s *Store) reachable(p Pt, prof int, sec float64, back bool) (*Raster, erro
 	}
 	q := newSearch(n, prof)
 	defer pool.Put(q)
-	q.start(dir, n.seeds(sn, prof, dir))
+	q.cust = opt
+	q.start(dir, n.seedsFor(sn, prof, dir, opt))
 	lim := uint32(sec * 1000)
 	type run struct {
 		a, b   Pt
@@ -597,8 +667,11 @@ func (s *Store) reachable(p Pt, prof int, sec float64, back bool) (*Raster, erro
 		a := n.pt(v)
 		box.add(a)
 		for _, e := range n.out(v) {
-			w := cost(&e, prof, dir)
-			if e.To == inf || w == inf {
+			if e.To == inf {
+				continue
+			}
+			w := q.weigh(v, &e, dir)
+			if w == inf {
 				continue
 			}
 			b, t := n.pt(e.To), d+w
