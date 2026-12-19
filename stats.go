@@ -556,6 +556,21 @@ func (s *Store) loadTrend() {
 		s.trend = append(s.trend, t)
 	}
 }
+
+// saveDay uloží dnešní skóre všech území.
+func (s *Store) saveDay() {
+	s.backfill()
+	st, now := s.stats.Load(), time.Now().In(zonePrague)
+	if st == nil {
+		return
+	}
+	st.mu.RLock()
+	l := st.scores(now)
+	st.mu.RUnlock()
+	if err := s.saveScores(now.Format("2006-01-02"), l); err != nil {
+		log.Printf("skóre se nepodařilo uložit: %v", err)
+	}
+}
 func (s *Store) saveTrend() {
 	st, day := s.stats.Load(), time.Now().In(zonePrague).Format("2006-01-02")
 	s.trendMu.Lock()
@@ -603,6 +618,7 @@ func (s *Store) openStats() {
 }
 func (s *Store) keepStats() {
 	s.saveTrend()
+	s.saveDay()
 	for {
 		n := time.Now().In(zonePrague)
 		next := time.Date(n.Year(), n.Month(), n.Day(), 3, 30, 0, 0, zonePrague)
@@ -615,6 +631,7 @@ func (s *Store) keepStats() {
 		}
 		s.buildStats(1)
 		s.saveTrend()
+		s.saveDay()
 		s.snapshot()
 	}
 }

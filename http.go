@@ -1250,6 +1250,7 @@ func assetHash(f string) string {
 }
 func assetVersions(page string) []byte {
 	b, _ := web.ReadFile("web/" + page)
+	b = bytes.Replace(b, []byte("</title>"), []byte(`</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/assets/icon-192.png"><link rel="apple-touch-icon" href="/assets/icon-192.png"><meta name="theme-color" content="#0b6b3a">`), 1)
 	return reAsset.ReplaceAllFunc(b, func(m []byte) []byte {
 		f := string(reAsset.FindSubmatch(m)[1])
 		return []byte(`"/assets/` + f + "?v=" + assetHash(f) + `"`)
@@ -1283,6 +1284,10 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/stats/shapes", sv.api(3, true, true, sv.statsShapes))
 	m.HandleFunc("/v1/stats/trend", sv.api(1, true, true, sv.statsTrend))
 	m.HandleFunc("/v1/stats/contributors", sv.api(1, true, false, sv.contributors))
+	m.HandleFunc("/v1/quality", sv.api(2, true, true, sv.quality))
+	m.HandleFunc("/v1/quality/rank", sv.api(2, true, true, sv.qualityRank))
+	m.HandleFunc("/v1/weekly", sv.api(4, true, true, sv.weeklyAPI))
+	m.HandleFunc("/v1/weekly/feed", sv.api(4, true, true, sv.weeklyFeed))
 	m.HandleFunc("/v1/tags", sv.api(1, true, true, sv.tagKeys))
 	m.HandleFunc("/v1/tags/info", sv.api(3, true, true, sv.tagInfo))
 	m.HandleFunc("/v1/tags/rising", sv.api(3, false, true, sv.tagRising))
@@ -1304,6 +1309,36 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("GET /docs", page("docs.html"))
 	m.HandleFunc("GET /analyzy", page("analyzy.html"))
 	m.HandleFunc("GET /tagy", page("tagy.html"))
+	m.HandleFunc("GET /tyden", page("tyden.html"))
+	m.HandleFunc("GET /embed", func(w http.ResponseWriter, r *http.Request) { // táž mapa bez ovládání, smí do cizích stránek
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(bytes.Replace(assetVersions("index.html"), []byte(`<body class="full">`), []byte(`<body class="full embed">`), 1))
+	})
+	file := func(path, name, typ string) {
+		m.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			b, _ := web.ReadFile("web/" + name)
+			w.Header().Set("Content-Type", typ)
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+			w.Write(b)
+		})
+	}
+	file("/sw.js", "sw.js", "text/javascript; charset=utf-8")
+	file("/embed.js", "embed.js", "text/javascript; charset=utf-8")
+	file("/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8")
+	file("/lib/greenapi.mjs", "lib/greenapi.mjs", "text/javascript; charset=utf-8")
+	file("/lib/greenapi.d.ts", "lib/greenapi.d.ts", "text/plain; charset=utf-8")
+	m.HandleFunc("GET /lib/greenapi.js", func(w http.ResponseWriter, r *http.Request) { // táž knihovna pro běžný <script>
+		b, _ := web.ReadFile("web/lib/greenapi.mjs")
+		b = bytes.ReplaceAll(bytes.Replace(b, []byte("export default GreenAPI;"), nil, 1), []byte("export class"), []byte("class"))
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+		fmt.Fprintf(w, "(() => {\n%s\nGreenAPI.Error = GreenError;\nglobalThis.GreenAPI = GreenAPI;\n})();\n", b)
+	})
 	m.HandleFunc("GET /assets/{f}", func(w http.ResponseWriter, r *http.Request) {
 		b, err := web.ReadFile("web/" + r.PathValue("f"))
 		if err != nil {
@@ -1316,6 +1351,11 @@ func (sv *Server) mux() http.Handler {
 		}
 		if strings.HasSuffix(r.PathValue("f"), ".js") {
 			c.typ = "text/javascript; charset=utf-8"
+		}
+		if strings.HasSuffix(r.PathValue("f"), ".png") {
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(b)
+			return
 		}
 		var z bytes.Buffer
 		g := gzip.NewWriter(&z)

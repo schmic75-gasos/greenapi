@@ -1,0 +1,6 @@
+<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GreenAPI – týden v mapě</title><link rel="stylesheet" href="/assets/app.css"></head><body><main>
+<div class="pick"><div class="sugbox"><label>Území<input id="area" placeholder="Celé Česko, nebo kraj, okres, obec" autocomplete="off"></label><ul id="areaSug" hidden></ul></div><div class="row"><button class="btn" id="prev">Předchozí týden</button><button class="btn" id="next">Další týden</button><button class="btn" id="rss">Odkaz RSS</button></div></div>
+<h1 id="name" style="margin-top:22px">Týden v mapě</h1><p class="hint" id="meta" role="status">Počítám přehled…</p><div class="tilesrow" id="tiles"></div><div class="cards" style="margin-top:16px" id="cards"></div>
+<h2>Ke sdílení</h2><div class="card"><pre class="copybox" id="text"></pre><div class="row" style="margin-top:10px"><button class="go" id="copy">Kopírovat text</button><button class="btn" id="png">Stáhnout obrázek</button><button class="btn" id="json">JSON</button></div></div>
+</main><script src="/assets/common.js"></script><script src="/assets/tyden.js"></script></body></html>

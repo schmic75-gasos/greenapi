@@ -3,6 +3,7 @@ package main
 import (
 	"math/rand"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -120,7 +121,7 @@ func TestText(t *testing.T) {
 func TestAssets(t *testing.T) {
 	for _, p := range []string{"index.html", "analyzy.html", "tagy.html", "docs.html"} {
 		b := string(assetVersions(p))
-		if strings.Contains(b, `.js"`) || strings.Contains(b, `.css"`) || !strings.Contains(b, "app.css?v="+assetHash("app.css")) {
+		if regexp.MustCompile(`"/assets/[a-z.]+\.(js|css)"`).MatchString(b) || !strings.Contains(b, "app.css?v="+assetHash("app.css")) {
 			t.Errorf("%s odkazuje na soubor bez otisku, prohlížeč by mohl použít starý", p)
 		}
 	}

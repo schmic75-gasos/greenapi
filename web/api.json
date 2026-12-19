@@ -1128,6 +1128,126 @@
   "type": ""
  },
  {
+  "group": "Statistiky",
+  "path": "/v1/quality",
+  "title": "Kvalita mapování",
+  "desc": "Skóre 0 až 100 ze čtyř částí: silnice (30), budovy (25), podniky (30) a čerstvost (15). items ukazuje, z čeho se skládá, days vývoj po dnech. Měří vyplněnost a stáří toho, co v mapě je, ne to, co v ní úplně chybí.",
+  "cost": 2,
+  "params": [
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo území, bez něj celé Česko",
+    "Plzeň"
+   ]
+  ],
+  "example": "/v1/quality?area=Plzeň",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/quality/rank",
+  "title": "Žebříček kvality",
+  "desc": "Území podle skóre, nebo se sort=change podle toho, o kolik bodů se zlepšila. compared_to říká, se kterým dnem se srovnává.",
+  "cost": 2,
+  "params": [
+   [
+    "level",
+    "celé číslo",
+    "8",
+    "4 kraj, 5 okres, 8 obec, 9 a 10 části",
+    ""
+   ],
+   [
+    "in",
+    "text",
+    "",
+    "Jen uvnitř území",
+    "okres Klatovy"
+   ],
+   [
+    "sort",
+    "text",
+    "score",
+    "score nebo change",
+    "change"
+   ],
+   [
+    "days",
+    "celé číslo",
+    "7",
+    "S jak starým stavem srovnat",
+    ""
+   ],
+   [
+    "part",
+    "text",
+    "",
+    "Jen část: roads, buildings, places, freshness",
+    ""
+   ],
+   [
+    "min_objects",
+    "celé číslo",
+    "300",
+    "Vynechá území s méně objekty",
+    ""
+   ],
+   [
+    "order",
+    "text",
+    "desc",
+    "asc od nejnižšího",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "50",
+    "Nejvýš 7000",
+    ""
+   ]
+  ],
+  "example": "/v1/quality/rank?level=8&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/weekly",
+  "title": "Týdenní přehled",
+  "desc": "Co se od pondělí do neděle zmapovalo: nové a doplněné údaje, nejaktivnější obce a lidé, nová místa. text je hotový příspěvek ke sdílení. Když přehled není úplný, říká proč pole partial.",
+  "cost": 4,
+  "params": [
+   [
+    "week",
+    "text",
+    "aktuální",
+    "Týden podle ISO, třeba 2026-W51",
+    ""
+   ],
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo území, bez něj celé Česko",
+    "Plzeň"
+   ]
+  ],
+  "example": "/v1/weekly",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/weekly/feed",
+  "title": "Týdenní přehled v RSS",
+  "desc": "Odběr dokončených týdnů ve formátu Atom.",
+  "cost": 4,
+  "params": [],
+  "example": "/v1/weekly/feed",
+  "type": "application/atom+xml"
+ },
+ {
   "group": "Tagy",
   "path": "/v1/tags",
   "title": "Klíče používané v Česku",

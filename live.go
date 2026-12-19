@@ -496,7 +496,7 @@ func fetch(url string) (b []byte, err error) {
 }
 func fetchOnce(url string) ([]byte, error) {
 	rq, _ := http.NewRequest("GET", url, nil)
-	rq.Header.Set("User-Agent", "GreenAPI/1.0")
+	rq.Header.Set("User-Agent", "osm-data-client/1.0")
 	r, err := client.Do(rq)
 	if err != nil {
 		return nil, err

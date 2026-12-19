@@ -45,11 +45,13 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('green-
 {
   const t = store.get('theme', ''); if (t) document.documentElement.dataset.theme = t;
   const nav = el('header', { class: 'top' }, el('b', {}, el('a', { href: '/' }, 'GreenAPI')));
-  for (const [h, n] of [['/', 'Mapa'], ['/analyzy', 'Analýzy'], ['/tagy', 'Tagy'], ['/docs', 'API']]) nav.append(el('a', { class: 'l', href: h, 'aria-current': location.pathname === h ? 'page' : null }, n));
+  for (const [h, n] of [['/', 'Mapa'], ['/analyzy', 'Analýzy'], ['/tagy', 'Tagy'], ['/tyden', 'Týden'], ['/docs', 'API']]) nav.append(el('a', { class: 'l', href: h, 'aria-current': location.pathname === h ? 'page' : null }, n));
   const dark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
   const b = el('button', { type: 'button' }); const label = () => { b.textContent = dark() ? 'Světlý režim' : 'Tmavý režim'; }; label();
   b.onclick = () => { const n = dark() ? 'light' : 'dark'; document.documentElement.dataset.theme = n; store.set('theme', n); label(); dispatchEvent(new Event('themechange')); };
-  nav.append(b); document.body.prepend(nav);
+  const inst = el('button', { type: 'button', hidden: '' }, 'Přidat na plochu'); let ask = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; inst.hidden = false; }); addEventListener('appinstalled', () => { inst.hidden = true; }); inst.onclick = async () => { inst.hidden = true; await ask?.prompt(); };
+  nav.append(inst, b); if (!document.body.classList.contains('embed')) document.body.prepend(nav);
+  if ('serviceWorker' in navigator && !document.body.classList.contains('embed')) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => { /* bez offline režimu web funguje dál */ }));
 }
 /* Bublina s hodnotou u grafů, funguje myší i klávesnicí */
 const tip = el('div', { id: 'tip', hidden: '' }); document.body.append(tip);
