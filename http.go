@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -1091,6 +1093,22 @@ func (sv *Server) status(p Params, r *http.Request) (any, error) {
 		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
 }
 
+var reAsset = regexp.MustCompile(`"/assets/([a-z.]+)"`)
+
+func assetHash(f string) string {
+	b, err := web.ReadFile("web/" + f)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b))[:10]
+}
+func assetVersions(page string) []byte {
+	b, _ := web.ReadFile("web/" + page)
+	return reAsset.ReplaceAllFunc(b, func(m []byte) []byte {
+		f := string(reAsset.FindSubmatch(m)[1])
+		return []byte(`"/assets/` + f + "?v=" + assetHash(f) + `"`)
+	})
+}
 func (sv *Server) mux() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("/api/interpreter", sv.api(2, true, true, sv.ql))
@@ -1125,7 +1143,7 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/route/v1/", sv.api(1, true, true, sv.osrm))
 	page := func(f string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			b, _ := web.ReadFile("web/" + f)
+			b := assetVersions(f)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Write(b)
@@ -1150,7 +1168,12 @@ func (sv *Server) mux() http.Handler {
 		g.Write(b)
 		g.Close()
 		c.body = z.Bytes()
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		// Adresa ve stránce nese otisk obsahu, jen taková se smí uložit natrvalo. Jinak by se k nové stránce načetl starý skript.
+		if v := r.URL.Query().Get("v"); v != "" && v == assetHash(r.PathValue("f")) {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		sv.send(w, r, c)
 	})
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

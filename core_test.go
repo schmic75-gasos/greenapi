@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,5 +114,14 @@ func TestText(t *testing.T) {
 	}
 	if l := literals("^(cafe|pub)$"); !slices.Equal(l, []string{"cafe", "pub"}) || literals("^(a.c)$") != nil || literals("cafe") != nil {
 		t.Error("rozklad výrazu", l)
+	}
+}
+
+func TestAssets(t *testing.T) {
+	for _, p := range []string{"index.html", "analyzy.html", "tagy.html", "docs.html"} {
+		b := string(assetVersions(p))
+		if strings.Contains(b, `.js"`) || strings.Contains(b, `.css"`) || !strings.Contains(b, "app.css?v="+assetHash("app.css")) {
+			t.Errorf("%s odkazuje na soubor bez otisku, prohlížeč by mohl použít starý", p)
+		}
 	}
 }
