@@ -124,6 +124,7 @@ func (sv *Server) reachStops(t *Transit, at Pt, walk float64, back bool, o *TOpt
 	}
 	return
 }
+
 // serves říká, zda na zastávce staví některý ze zvolených prostředků.
 func (t *Transit) serves(i, modes uint32) bool {
 	for _, x := range t.sp[t.spAt[i]:t.spAt[i+1]] {
@@ -144,7 +145,9 @@ func (t *Transit) twins(g uint32) (out []tStopOut) {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return (out[i].ID == g) != (out[j].ID == g) && out[i].ID == g || (out[i].ID == g) == (out[j].ID == g) && out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool {
+		return (out[i].ID == g) != (out[j].ID == g) && out[i].ID == g || (out[i].ID == g) == (out[j].ID == g) && out[i].ID < out[j].ID
+	})
 	return
 }
 func (sv *Server) transitPlan(p Params, r *http.Request) (any, error) {
