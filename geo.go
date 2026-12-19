@@ -172,6 +172,29 @@ func rings(lines [][]Pt) (out [][]Pt) {
 	return
 }
 
+// ringsArea sečte plochu prstenců. Prstenec uvnitř lichého počtu jiných je díra (Praha ve Středočeském kraji).
+func ringsArea(rs [][]Pt) (a float64) {
+	ps := make([]*Poly, len(rs))
+	for i, r := range rs {
+		if len(rs) > 1 {
+			ps[i] = newPoly([][]Pt{r})
+		}
+	}
+	for i, r := range rs {
+		in, size := 0, math.Abs(ringArea(r))
+		for j := range rs {
+			if i != j && ps[j] != nil && math.Abs(ringArea(rs[j])) > size && ps[j].has(lerp(r[0], r[1], .5)) {
+				in++
+			}
+		}
+		if in%2 == 1 {
+			size = -size
+		}
+		a += size
+	}
+	return math.Max(0, a)
+}
+
 // ringArea je kladná pro prstenec proti směru hodinových ručiček.
 func ringArea(r []Pt) (a float64) {
 	for i := 1; i < len(r); i++ {
@@ -232,6 +255,9 @@ type Admin struct {
 	Level int
 	Name  string
 	P     *Poly
+	CZ    bool // kraj České republiky podle kódu NUTS
+	Pop   int64
+	KM2   float64
 }
 type Admins struct {
 	list []*Admin
@@ -285,7 +311,12 @@ func newAdmins(rels []*Obj, way func(int64) []Pt) *Admins {
 			}
 		}
 		if p := newPoly(lines); p != nil {
-			x := &Admin{o.ID, isAdmin(o), o.Get("name"), p}
+			x := &Admin{ID: o.ID, Level: isAdmin(o), Name: o.Get("name"), P: p, CZ: strings.HasPrefix(o.Get("ref:nuts")+o.Get("ref:nuts:3"), "CZ")}
+			if n, ok := toNum(o.Get("population")); ok {
+				x.Pop = int64(n)
+			}
+			x.KM2 = ringsArea(rings(lines)) * mPerUnit * mPerUnit * cosLat(p.Box.center().Lat) / 1e6
+
 			a.list = append(a.list, x)
 			cellsOf(p.Box, gridSize, func(c [2]int32) { a.grid[c] = append(a.grid[c], x) })
 		}

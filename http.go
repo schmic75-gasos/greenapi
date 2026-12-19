@@ -42,7 +42,9 @@ type Server struct {
 	served   atomic.Int64
 	up       sync.Map
 	upSlots  chan struct{}
-	started  time.Time
+	memo     memo
+
+	started time.Time
 }
 type cached struct {
 	body []byte
@@ -190,7 +192,7 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Headers", "Content-Type")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, X-Requested-With, Accept")
 		h.Set("X-Content-Type-Options", "nosniff")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
@@ -945,6 +947,7 @@ func (sv *Server) changes(p Params, r *http.Request) (any, error) {
 		Old    json.RawMessage       `json:"old,omitempty"`
 		New    json.RawMessage       `json:"new,omitempty"`
 		CS     int64                 `json:"changeset,omitempty"`
+		User   string                `json:"user,omitempty"`
 	}
 	out, more := []item{}, false
 	dl := time.Now().Add(10 * time.Second)
@@ -985,7 +988,7 @@ func (sv *Server) changes(p Params, r *http.Request) (any, error) {
 			return false
 		}
 		q := c.Box.center()
-		x := item{Time: iso(e.Time), Action: actName[e.Act], Type: t, ID: c.ID, Lat: float64(q.Lat) / 1e7, Lon: float64(q.Lon) / 1e7, Tags: tagDiff(a, b), Name: c.Get("name"), CS: c.CS}
+		x := item{Time: iso(e.Time), Action: actName[e.Act], Type: t, ID: c.ID, Lat: float64(q.Lat) / 1e7, Lon: float64(q.Lon) / 1e7, Tags: tagDiff(a, b), Name: c.Get("name"), CS: c.CS, User: sv.s.contrib.user(c.CS)}
 		for _, k := range kindKeys {
 			if v := c.Get(k); v != "" {
 				x.Kind = k + "=" + v
@@ -1066,7 +1069,15 @@ func (sv *Server) history(p Params, r *http.Request) (any, error) {
 }
 func (sv *Server) status(p Params, r *http.Request) (any, error) {
 	s := sv.s
+	upd := map[string]any{}
+	if u := s.upd.Load(); u != nil {
+		upd["source"], upd["checked_at"] = u.Source, iso(u.At)
+		if u.Err != "" {
+			upd["error"] = u.Err
+		}
+	}
 	var m runtime.MemStats
+
 	runtime.ReadMemStats(&m)
 	disk := int64(0)
 	if d, err := os.ReadDir(s.seg.dir); err == nil {
@@ -1077,7 +1088,7 @@ func (sv *Server) status(p Params, r *http.Request) (any, error) {
 		}
 	}
 	return map[string]any{"data_time": iso(s.time), "lag_s": time.Now().Unix() - s.time, "sequence": s.seq, "objects": s.seg.Meta.Objects, "nodes": s.seg.nodes.n, "live_changes": len(s.delta), "history_from": iso(s.seg0()), "history_entries": s.hist.n,
-		"routing": s.graph != nil, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
+		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
 }
 
 func (sv *Server) mux() http.Handler {
@@ -1097,6 +1108,18 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/history/{type}/{id}", sv.api(3, false, false, sv.history))
 	m.HandleFunc("/v1/changes", sv.api(2, true, true, sv.changes))
 	m.HandleFunc("/v1/status", sv.api(.2, false, true, sv.status))
+	m.HandleFunc("/v1/stats", sv.api(1, true, true, sv.statsArea))
+	m.HandleFunc("/v1/stats/areas", sv.api(.4, true, true, sv.statsAreas))
+	m.HandleFunc("/v1/stats/rank", sv.api(2, true, true, sv.statsRank))
+	m.HandleFunc("/v1/stats/shapes", sv.api(3, true, true, sv.statsShapes))
+	m.HandleFunc("/v1/stats/trend", sv.api(1, true, true, sv.statsTrend))
+	m.HandleFunc("/v1/stats/contributors", sv.api(1, true, false, sv.contributors))
+	m.HandleFunc("/v1/tags", sv.api(1, true, true, sv.tagKeys))
+	m.HandleFunc("/v1/tags/info", sv.api(3, true, true, sv.tagInfo))
+	m.HandleFunc("/v1/tags/rising", sv.api(3, false, true, sv.tagRising))
+	m.HandleFunc("/v1/tags/typos", sv.api(3, false, true, sv.tagTypos))
+	m.HandleFunc("/api/4/", sv.api(1, true, true, sv.taginfo4))
+	m.HandleFunc("/api/status", sv.api(.2, false, false, sv.ovStatus))
 	m.HandleFunc("/search", sv.api(1, true, true, sv.nomSearch))
 	m.HandleFunc("/reverse", sv.api(1, true, true, sv.nomReverse))
 	m.HandleFunc("/route/v1/", sv.api(1, true, true, sv.osrm))
@@ -1110,6 +1133,8 @@ func (sv *Server) mux() http.Handler {
 	}
 	m.HandleFunc("GET /{$}", page("index.html"))
 	m.HandleFunc("GET /docs", page("docs.html"))
+	m.HandleFunc("GET /analyzy", page("analyzy.html"))
+	m.HandleFunc("GET /tagy", page("tagy.html"))
 	m.HandleFunc("GET /assets/{f}", func(w http.ResponseWriter, r *http.Request) {
 		b, err := web.ReadFile("web/" + r.PathValue("f"))
 		if err != nil {
@@ -1150,6 +1175,8 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 		s.wm.Unlock()
 		debug.FreeOSMemory()
 		log.Print("trasy připravené")
+		s.keepStats()
+
 	}()
 	if follow {
 		go s.follow(compactAt)

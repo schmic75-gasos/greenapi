@@ -219,13 +219,14 @@ func iso(t int64) string { return time.Unix(t, 0).UTC().Format(time.RFC3339) }
 
 // ---- osmChange
 type oscObj struct {
-	ID  int64     `xml:"id,attr"`
-	Ver int32     `xml:"version,attr"`
-	TS  time.Time `xml:"timestamp,attr"`
-	CS  int64     `xml:"changeset,attr"`
-	Lat string    `xml:"lat,attr"`
-	Lon string    `xml:"lon,attr"`
-	Tag []struct {
+	ID   int64     `xml:"id,attr"`
+	Ver  int32     `xml:"version,attr"`
+	TS   time.Time `xml:"timestamp,attr"`
+	CS   int64     `xml:"changeset,attr"`
+	User string    `xml:"user,attr"`
+	Lat  string    `xml:"lat,attr"`
+	Lon  string    `xml:"lon,attr"`
+	Tag  []struct {
 		K string `xml:"k,attr"`
 		V string `xml:"v,attr"`
 	} `xml:"tag"`
@@ -239,8 +240,15 @@ type oscObj struct {
 	} `xml:"member"`
 }
 type Edit struct {
-	Del bool
-	O   *Obj
+	Del  bool
+	O    *Obj
+	User string
+}
+
+// Update popisuje poslední stažení změn pro /v1/status.
+type Update struct {
+	Source, Err string
+	At          int64
 }
 
 func parseCoord(s string) int32 {
@@ -285,7 +293,7 @@ func parseOSC(r io.Reader) (out []Edit, err error) {
 				o.Mem = append(o.Mem, Member{uint8(i), m.Ref, m.Role})
 			}
 		}
-		out = append(out, Edit{del, o})
+		out = append(out, Edit{del, o, x.User})
 	}
 }
 
@@ -310,6 +318,7 @@ func (s *Store) apply(seq, ts int64, edits []Edit) error {
 		return s.loc(id, nc)
 	}
 	var cs []Change
+	who := contribLine{Seq: seq, Day: time.Unix(ts, 0).In(zonePrague).Format("2006-01-02"), U: map[string][3]int32{}, CS: map[int64]string{}}
 	res := map[uint64]*Obj{}
 	put := func(k uint64, old, now *Obj, act uint32) {
 		cs = append(cs, Change{k, act, old, now})
@@ -323,19 +332,34 @@ func (s *Store) apply(seq, ts int64, edits []Edit) error {
 		}
 		return 2
 	}
+	credit := func(e Edit, old *Obj, a uint32) {
+		if e.User == "" {
+			return
+		}
+		who.CS[e.O.CS] = e.User
+		if e.O.T == NODE && len(e.O.Tags) == 0 && (old == nil || len(old.Tags) == 0) {
+			return // lomové body cest se do součtů nepočítají
+		}
+		n := who.U[e.User]
+		n[a-1]++
+		who.U[e.User] = n
+	}
 	// chain zapíše postupně všechny verze objektu z dávky, platí poslední.
 	chain := func(k uint64, old *Obj, prep func(*Obj)) {
 		for _, e := range ver[k] {
 			if e.Del {
 				if old != nil {
 					put(k, old, nil, 3)
+					credit(e, old, 3)
 				}
 				old = nil
 				continue
 			}
 			prep(e.O)
 			put(k, old, e.O, act(old, e.O))
+			credit(e, old, act(old, e.O))
 			old = e.O
+
 		}
 	}
 	moved := map[int64]Pt{}
@@ -443,6 +467,10 @@ func (s *Store) apply(seq, ts int64, edits []Edit) error {
 			s.mu.Unlock()
 		}()
 	}
+	if st := s.stats.Load(); st != nil {
+		st.apply(s, cs)
+	}
+	s.contrib.write(who)
 	if s.graph != nil {
 		s.graph.update(s, cs)
 	}
@@ -455,11 +483,11 @@ func seqPath(n int64) string {
 	return p[:3] + "/" + p[3:6] + "/" + p[6:]
 }
 
-var client = &http.Client{Timeout: 60 * time.Second}
+var client = &http.Client{Timeout: 12 * time.Second}
 
 func fetch(url string) (b []byte, err error) {
-	for i := time.Duration(0); i < 4; i++ {
-		time.Sleep(i * i * time.Second)
+	for i := time.Duration(0); i < 3; i++ {
+		time.Sleep(i * time.Second)
 		if b, err = fetchOnce(url); err == nil || strings.Contains(err.Error(), " 404 ") {
 			break
 		}
@@ -563,23 +591,31 @@ func (s *Store) clip(in []Edit) (out []Edit) {
 func (s *Store) catchUp(limit int) (int, error) {
 	u := s.seg.Meta.UpdatesURL
 	b, err := fetchOnce(u + "/state.txt")
+	note := Update{Source: "openstreetmap.fr", At: time.Now().Unix()}
 	if err != nil {
+		note.Err = err.Error()
 		b, err = nil, nil
 	}
+	defer func() { s.upd.Store(&note) }()
 	last, lastTS := parseState(b)
 	last = max(last, s.seq)
 	own := last // dál už jen záloha z planet.openstreetmap.org, kterou je nutné oříznout
-	if time.Now().Unix()-lastTS > 180 && s.border() != nil {
-		if b, e := fetchOnce(planetURL + "/state.txt"); e == nil {
+	s.border()
+	if time.Now().Unix()-lastTS > 180 && s.region != nil {
+		if b, e := fetchOnce(planetURL + "/state.txt"); e != nil {
+			note.Err = e.Error()
+		} else {
 			if n, t := parseState(b); n > last && t > lastTS {
-				last, lastTS = n, t
+				last, lastTS, note.Source = n, t, "planet.openstreetmap.org"
+
 			}
 		}
 	}
 	type item struct {
-		ed  []Edit
-		ts  int64
-		err error
+		ed   []Edit
+		ts   int64
+		clip bool
+		err  error
 	}
 	get := func(n int64) (x item) {
 		from := u
@@ -587,6 +623,11 @@ func (s *Store) catchUp(limit int) (int, error) {
 			from = planetURL
 		}
 		b, err := fetch(from + "/" + seqPath(n) + ".osc.gz")
+		x.clip = from == planetURL
+		if err != nil && !x.clip && s.region != nil { // dávka u hlavního zdroje nejde stáhnout, zkusí se druhý
+			b, err = fetch(planetURL + "/" + seqPath(n) + ".osc.gz")
+			x.clip = true
+		}
 		if err != nil {
 			return item{err: err}
 		}
@@ -610,12 +651,13 @@ func (s *Store) catchUp(limit int) (int, error) {
 		for i := range ch {
 			x := <-ch[i]
 			if x.err != nil {
+				note.Err = x.err.Error()
 				return done, x.err
 			}
 			if x.ts == 0 {
 				x.ts = max(s.time+60, 0)
 			}
-			if base+int64(i)+1 > own {
+			if x.clip {
 				x.ed = s.clip(x.ed)
 			}
 			if err := s.apply(base+int64(i)+1, x.ts, x.ed); err != nil {

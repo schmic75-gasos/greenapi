@@ -88,6 +88,10 @@ func TestGeometry(t *testing.T) {
 	if !p.has(Pt{100, 100}) || p.has(Pt{500, 500}) || p.has(Pt{1500, 500}) || !p.hitLine([]Pt{{500, -500}, {500, 1500}}) || p.hitLine([]Pt{{2000, 0}, {2000, 500}}) {
 		t.Error("bod nebo čára v ploše")
 	}
+	island := []Pt{{450, 450}, {450, 550}, {550, 550}, {550, 450}, {450, 450}}
+	if a := ringsArea([][]Pt{hole, island, sq}); a != 1000*1000-200*200+100*100 {
+		t.Error("plocha s dírou a ostrovem v díře", a)
+	}
 	if r := rings([][]Pt{{{0, 0}, {0, 9}}, {{5, 5}, {0, 0}}, {{0, 9}, {5, 5}}}); len(r) != 1 || len(r[0]) != 4 || r[0][0] != r[0][3] {
 		t.Error("skládání prstence", r)
 	}

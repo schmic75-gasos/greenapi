@@ -21,6 +21,7 @@ curl https://green.zdvac.cz/api/interpreter --data-urlencode \
 - **Data jsou uložená jednou.** Dotazy, adresy i trasy čtou stejný soubor, takže jdou spojit v jednom dotazu.
 - **Pořadí objektu je jeho poloha.** Tagy, text i ID sdílejí jediný komprimovaný index a „tag ve výřezu“ je skok na jedno místo.
 - **Trasy se opravují za chodu.** Změna silnice přepočítá jen její buňku sítě, ne celý graf.
+- **Statistiky se neplánují, ale udržují.** Každá změna odečte starou a přičte novou hodnotu, jednou denně se vše pro kontrolu spočítá znovu.
 - **Historie je součástí.** Od spuštění serveru se ukládá stará i nová podoba každého změněného objektu.
 
 Podrobně v [docs/architektura.md](docs/architektura.md).
@@ -33,6 +34,8 @@ Podrobně v [docs/architektura.md](docs/architektura.md).
 | `/v1/search`, `/v1/suggest`, `/v1/reverse` | Adresy a místa, překlepy, našeptávání |
 | `/v1/near`, `/v1/ask` | Nejbližší místa, otázky česky, otevírací doba |
 | `/v1/route`, `/v1/matrix`, `/v1/reach`, `/v1/along` | Trasy autem, na kole a pěšky, matice, dosah, místa podél trasy |
+| `/v1/stats`, `/v1/stats/rank`, `/v1/stats/trend` | Statistiky krajů, okresů, obcí i jejich částí: km a povrchy cest, krajina, budovy, kvalita dat, vývoj |
+| `/v1/tags`, `/api/4/…` | České taginfo: klíče, hodnoty, kombinace, co přibývá, možné překlepy |
 | `/v1/changes`, `/v1/history`, `/v1/object?at=` | Změny v oblasti, verze objektu, stav k času |
 | `/search`, `/reverse`, `/route/v1/…` | Základní tvar odpovědí Nominatimu a OSRM |
 
@@ -58,6 +61,7 @@ Import 15,7 milionu objektů a 99,5 milionu uzlů trval 5 min 38 s, data zabíra
 ## Ověření správnosti
 
 - Minutové změny: výsledky živé vrstvy a sloučeného segmentu se porovnávají na stejných dotazech, včetně geometrie 147 tisíc silnic.
+- Statistiky: test porovnává průběžné hodnoty po skutečných minutových změnách s výpočtem od nuly, musí sedět do jedné.
 - Trasy: test porovnává náhodné dvojice s obyčejným Dijkstrou, a to i po změně stovek silnic proti síti postavené od nuly.
 - Dotazy: `tools/compare.mjs` srovnává počty s veřejným Overpassem. Z deseti složitých dotazů jich osm vyšlo přesně stejně. Zbylé dva se liší jen o objekty mimo Česko.
 - Trasy proti veřejnému OSRM: šest zkoušených tras má čas do 3 minut, délka se u jedné liší kvůli jiné volbě silnice.
@@ -99,6 +103,7 @@ Nastavení přes proměnné: `ADDR` (`:8080`), `RATE_PER_MIN` (limit na IP, `0` 
 go test ./...                                  # rychlé testy
 GREEN_DATA=data go test -run Routes -v .       # trasy nad skutečnými daty
 node tools/compare.mjs http://127.0.0.1:8080   # srovnání s Overpassem
+node tools/pages.mjs http://127.0.0.1:8080     # stránky v simulovaném prohlížeči (npm i --no-save jsdom)
 node tools/bench.mjs http://127.0.0.1:8080     # rychlost
 ```
 

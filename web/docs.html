@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dokumentace GreenAPI</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/assets/app.css"></head><body><main class="doc">
-<a href="/">Zpět na mapu</a><h1>Mapa Česka v jednom API</h1>
+<h1>Mapa Česka v jednom API</h1>
 <p>Dotazy, adresy, trasy i historie změn nad daty OpenStreetMap. Data se obnovují každou minutu. Klíč není potřeba, odpovědi jsou JSON a fungují i z prohlížeče.</p>
 <h2>Přehled</h2><table><thead><tr><th>Adresa</th><th>Co umí</th></tr></thead><tbody>
 <tr><td><code>/v1/ask?q=</code></td><td>Otázka běžnou češtinou podle pevných pravidel</td></tr>
@@ -15,7 +15,12 @@
 <tr><td><code>/v1/changes?bbox=&amp;from=24h</code></td><td>Co se změnilo. Filtry <code>tags</code>, <code>type</code>, <code>to</code>, <code>geometry=true</code></td></tr>
 <tr><td><code>/v1/history/way/1112691992</code></td><td>Všechny verze objektu včetně posunů geometrie. Starší verze se berou z openstreetmap.org</td></tr>
 <tr><td><code>/v1/object/way/1112691992?at=</code></td><td>Objekt jako GeoJSON, i ke zvolenému času</td></tr>
-<tr><td><code>/v1/query</code>, <code>/api/interpreter</code></td><td>Overpass QL</td></tr><tr><td><code>/v1/status</code></td><td>Stáří dat a stav serveru</td></tr></tbody></table>
+<tr><td><code>/v1/query</code>, <code>/api/interpreter</code></td><td>Overpass QL</td></tr><tr><td><code>/v1/stats?area=Plzeň</code></td><td>Statistiky území: km cest a povrchů, budovy, krajina, místa. Území je název nebo číslo hraniční relace, bez něj celé Česko</td></tr>
+<tr><td><code>/v1/stats/rank?metric=&amp;level=&amp;per=</code></td><td>Žebříček. Ukazatel třeba <code>surfcar:asphalt</code>, úroveň 4 kraj, 5 okres, 8 obec, 9 a 10 části, <code>per</code> je <code>total</code>, <code>share</code>, <code>km2</code> nebo <code>capita</code>, zúžení přes <code>in</code></td></tr>
+<tr><td><code>/v1/stats/trend</code>, <code>/shapes</code>, <code>/areas</code>, <code>/contributors</code></td><td>Vývoj po dnech, zjednodušené obrysy, hledání území a přispěvatelé</td></tr>
+<tr><td><code>/v1/tags</code>, <code>/v1/tags/info?key=&amp;value=</code></td><td>Klíče a hodnoty v Česku, jejich délka, plocha, kraje a kombinace</td></tr>
+<tr><td><code>/v1/tags/rising</code>, <code>/v1/tags/typos</code></td><td>Co přibývá a ubývá, možné překlepy</td></tr>
+<tr><td><code>/api/4/keys/all</code>, <code>key/values</code>, <code>key/stats</code>, <code>tag/stats</code></td><td>Základní adresy ve tvaru taginfo</td></tr><tr><td><code>/v1/status</code></td><td>Stáří dat a stav serveru</td></tr></tbody></table>
 <h2>Příklady</h2><pre><code>curl -G ADRESA/v1/ask --data-urlencode 'q=kavárny v Plzni otevřené v 18:00'
 curl 'ADRESA/v1/near?lat=49.7475&amp;lon=13.3776&amp;tags=amenity=cafe|bar,wheelchair=yes&amp;open=now'
 curl 'ADRESA/v1/route?points=49.7475,13.3776;49.4405,12.9305&amp;profile=bike'
@@ -37,6 +42,6 @@ way["building"](49.74,13.37,49.75,13.39)(if: area() &gt; 5000); out geom;
 [date:"2026-12-18T12:00:00Z"]; way["highway"](49.74,13.37,49.75,13.39); out count;</code></pre>
 <p>Chybí <code>make</code>, <code>convert</code>, <code>for</code>, <code>complete</code>, <code>compare</code>, <code>adiff</code> a filtry podle přispěvatele. Místo <code>adiff</code> použij <code>/v1/changes</code>. Nepodporovaný příkaz skončí srozumitelnou chybou.</p>
 <h2>Náhrada za jiné služby</h2><p>Aplikacím stačí změnit adresu serveru: Overpass <code>/api/interpreter</code>, Nominatim <code>/search</code> a <code>/reverse</code>, OSRM <code>/route/v1/driving/…</code>. Odpovědi mají stejný tvar, ale ne všechna volitelná pole.</p>
-<h2>Na co si dát pozor</h2><ul><li>Vlastní historie a <code>[date:]</code> začínají spuštěním serveru, přesný čas je v <code>/v1/status</code>.</li><li>Trasy znají jednosměrky, závory, rychlostní limity a většinu zákazů odbočení. Neznají provoz ani aktuální uzavírky, pokud nejsou v mapě.</li><li>Otevírací doby se složitým zápisem se raději nepovažují za otevřeno.</li><li>Verze a čas změny nejsou u uzlů bez tagů, <code>out meta</code> je u nich vynechá.</li><li>Dotaz může běžet nejvýš 25 sekund a vrátit 400 000 objektů.</li></ul>
+<h2>Jak číst statistiky</h2><ul><li>Znak <code>?</code> znamená, že údaj v mapě chybí, <code>*</code> sdružuje vzácné hodnoty.</li><li>Cesta se celá počítá do území, kde leží její střed, u hranic proto může vzniknout malá odchylka.</li><li>Silnice s oddělenými směry jsou v mapě dvakrát, a tak se i měří.</li><li>Výsledky popisují mapu, ne skutečnost. Kde mappeři údaj nevyplnili, statistika ho nezná.</li></ul><h2>Na co si dát pozor</h2><ul><li>Vlastní historie a <code>[date:]</code> začínají spuštěním serveru, přesný čas je v <code>/v1/status</code>.</li><li>Trasy znají jednosměrky, závory, rychlostní limity a většinu zákazů odbočení. Neznají provoz ani aktuální uzavírky, pokud nejsou v mapě.</li><li>Otevírací doby se složitým zápisem se raději nepovažují za otevřeno.</li><li>Verze a čas změny nejsou u uzlů bez tagů, <code>out meta</code> je u nich vynechá.</li><li>Dotaz může běžet nejvýš 25 sekund a vrátit 400 000 objektů.</li></ul>
 <p>Data © přispěvatelé <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, licence ODbL. Uveď je i ve své aplikaci.</p></main>
-<script>for (const c of document.querySelectorAll('code')) c.innerHTML = c.innerHTML.replaceAll('ADRESA', location.origin);</script></body></html>
+<script src="/assets/common.js"></script><script>for (const c of document.querySelectorAll('code')) c.innerHTML = c.innerHTML.replaceAll('ADRESA', location.origin);</script></body></html>

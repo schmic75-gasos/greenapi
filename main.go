@@ -103,6 +103,10 @@ func main() {
 			}
 		}
 		fmt.Println("uzly uvnitř oblasti: shodných", same, "chybí", miss, "navíc", extra)
+	case "stats":
+		s, err := openStore(os.Args[2])
+		must(err)
+		s.buildStats(7)
 	case "compact":
 		s, err := openStore(os.Args[2])
 		must(err)

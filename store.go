@@ -17,25 +17,32 @@ import (
 
 // Store = neměnný segment + živá vrstva posledních změn v paměti.
 type Store struct {
-	mu        sync.RWMutex
-	wm        sync.Mutex // drží ho jediný zapisovatel (dávka změn nebo výměna segmentu)
-	dir       string
-	seg       *Segment
-	dead      []uint64        // objekty segmentu nahrazené novější verzí
-	delta     map[uint64]*Obj // nil = smazáno
-	nloc      map[int64]Pt
-	dterm     map[uint64][]*Obj
-	grid      map[[2]int32][]*Obj
-	big       []*Obj
-	adm       *Admins
-	seq       int64
-	time      int64
-	hist      *History
-	polys     sync.Map
-	graph     *Graph
-	gen       int64
-	waiting   atomic.Bool // zapisovatel čeká, stavba grafu mu uhne
-	region    *Poly
+	mu      sync.RWMutex
+	wm      sync.Mutex // drží ho jediný zapisovatel (dávka změn nebo výměna segmentu)
+	dir     string
+	seg     *Segment
+	dead    []uint64        // objekty segmentu nahrazené novější verzí
+	delta   map[uint64]*Obj // nil = smazáno
+	nloc    map[int64]Pt
+	dterm   map[uint64][]*Obj
+	grid    map[[2]int32][]*Obj
+	big     []*Obj
+	adm     *Admins
+	seq     int64
+	time    int64
+	hist    *History
+	polys   sync.Map
+	graph   *Graph
+	gen     int64
+	waiting atomic.Bool // zapisovatel čeká, stavba grafu mu uhne
+	region  *Poly
+	segMu   sync.RWMutex // čtení: někdo prochází segment bez zámku dat, zápis: výměna segmentu
+	stats   atomic.Pointer[Stats]
+	trend   []Trend
+	trendMu sync.RWMutex
+	contrib *Contrib
+	upd     atomic.Pointer[Update]
+
 	regionTry time.Time
 	seg0seq   int64 // dávka, ve které byl program spuštěn
 }
@@ -77,7 +84,11 @@ func openStore(data string) (*Store, error) {
 	if n > 0 {
 		log.Printf("z historie obnoveno %d změn", n)
 	}
+	if s.contrib, err = openContrib(data); err != nil {
+		return nil, err
+	}
 	s.seg0seq = s.seq
+
 	s.loadAdmins()
 	return s, nil
 }
@@ -743,6 +754,8 @@ func (s *Store) compact() error {
 	if err != nil {
 		return err
 	}
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
 	s.wm.Lock()
 	defer s.wm.Unlock()
 	s.lock()
