@@ -497,7 +497,7 @@
     "profile",
     "text",
     "car",
-    "car, bike nebo foot",
+    "car, bike, foot nebo transit (vlaky a MHD včetně chůze)",
     "bike"
    ],
    [
@@ -583,6 +583,27 @@
     "",
     "Kruhy, kterým se vyhnout: šířka,délka,poloměr v metrech;…",
     ""
+   ],
+   [
+    "time",
+    "text",
+    "now",
+    "Místní čas 2026-12-24T08:00",
+    ""
+   ],
+   [
+    "modes",
+    "text",
+    "všechny",
+    "train, bus, tram, metro, trolleybus, ferry, cable",
+    "train"
+   ],
+   [
+    "max_walk",
+    "číslo",
+    "1200",
+    "U transit nejdelší chůze k zastávce a od ní",
+    ""
    ]
   ],
   "example": "/v1/reach?lat=49.7475&lon=13.3776&minutes=5,10&profile=foot",
@@ -639,6 +660,221 @@
    ]
   ],
   "example": "/v1/along?points=49.7475,13.3776;49.4405,12.9305&tags=amenity=fuel&detour=120&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Vlaky a MHD",
+  "path": "/v1/transit",
+  "title": "Spojení vlakem a MHD",
+  "desc": "Vlaky, autobusy, tramvaje, metro a trolejbusy v celém Česku, včetně cesty pěšky na zastávku a přestupů. Vrací rychlá spojení i ta s méně přestupy. Počítá podle jízdních řádů, zpoždění a výluky oznámené na poslední chvíli nezná.",
+  "cost": 3,
+  "params": [
+   [
+    "from",
+    "text",
+    "!",
+    "Začátek jako šířka,délka",
+    "49.7475,13.3776"
+   ],
+   [
+    "to",
+    "text",
+    "!",
+    "Cíl jako šířka,délka",
+    "50.0875,14.4213"
+   ],
+   [
+    "time",
+    "text",
+    "now",
+    "Místní čas 2026-12-24T08:00",
+    ""
+   ],
+   [
+    "arrive",
+    "ano/ne",
+    "false",
+    "true bere time jako nejpozdější příjezd",
+    ""
+   ],
+   [
+    "modes",
+    "text",
+    "všechny",
+    "train, bus, tram, metro, trolleybus, ferry, cable",
+    "train"
+   ],
+   [
+    "max_transfers",
+    "celé číslo",
+    "4",
+    "0 až 6",
+    ""
+   ],
+   [
+    "max_walk",
+    "číslo",
+    "1200",
+    "Nejdelší chůze k zastávce a od ní v metrech",
+    ""
+   ],
+   [
+    "transfer_min",
+    "číslo",
+    "2",
+    "Nejmenší rezerva na přestup v minutách",
+    ""
+   ],
+   [
+    "wheelchair",
+    "ano/ne",
+    "false",
+    "Jen spoje označené jako bezbariérové",
+    ""
+   ],
+   [
+    "night",
+    "ano/ne",
+    "true",
+    "false vynechá noční linky",
+    ""
+   ],
+   [
+    "results",
+    "celé číslo",
+    "4",
+    "1 až 8 spojení",
+    ""
+   ],
+   [
+    "geometry",
+    "text",
+    "",
+    "none vynechá geometrii",
+    ""
+   ]
+  ],
+  "example": "/v1/transit?from=49.7475,13.3776&to=49.7384,13.3736&geometry=none&results=2",
+  "type": ""
+ },
+ {
+  "group": "Vlaky a MHD",
+  "path": "/v1/departures",
+  "title": "Odjezdy ze zastávky",
+  "desc": "Nejbližší odjezdy, buď podle názvu nebo čísla zastávky, nebo z okolí bodu.",
+  "cost": 1,
+  "params": [
+   [
+    "stop",
+    "text",
+    "",
+    "Název nebo stop_id",
+    ""
+   ],
+   [
+    "lat",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "lon",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "radius",
+    "číslo",
+    "250",
+    "Okolí bodu v metrech",
+    ""
+   ],
+   [
+    "time",
+    "text",
+    "now",
+    "Místní čas 2026-12-24T08:00",
+    ""
+   ],
+   [
+    "modes",
+    "text",
+    "všechny",
+    "train, bus, tram, metro, trolleybus, ferry, cable",
+    "train"
+   ],
+   [
+    "wheelchair",
+    "ano/ne",
+    "false",
+    "Jen spoje označené jako bezbariérové",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "20",
+    "Nejvýš 200",
+    ""
+   ]
+  ],
+  "example": "/v1/departures?lat=49.7475&lon=13.3776&limit=5&radius=600",
+  "type": ""
+ },
+ {
+  "group": "Vlaky a MHD",
+  "path": "/v1/stops",
+  "title": "Zastávky",
+  "desc": "Hledání zastávek podle názvu, v okolí bodu nebo ve výřezu.",
+  "cost": 0.5,
+  "params": [
+   [
+    "q",
+    "text",
+    "",
+    "Název",
+    "hlavní nádraží"
+   ],
+   [
+    "lat",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "lon",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "radius",
+    "číslo",
+    "800",
+    "V metrech",
+    ""
+   ],
+   [
+    "bbox",
+    "text",
+    "",
+    "jih,západ,sever,východ",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "20",
+    "Nejvýš 1000",
+    ""
+   ]
+  ],
+  "example": "/v1/stops?lat=49.7475&lon=13.3776&limit=3",
   "type": ""
  },
  {

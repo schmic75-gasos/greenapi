@@ -49,6 +49,7 @@ type Store struct {
 	upd atomic.Pointer[Update]
 
 	dem       *DEM
+	transit   atomic.Pointer[Transit]
 	regionTry time.Time
 	seg0seq   int64 // dávka, ve které byl program spuštěn
 }

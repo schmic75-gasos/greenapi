@@ -185,6 +185,9 @@ func (p Params) keep() (func(*Obj) bool, error) {
 	return func(o *Obj) bool { x, ok := openAt(o.Get("opening_hours"), t); return ok && x }, nil
 }
 
+// Odpovědi závislé na aktuálním čase se neukládají.
+var timed = map[string]bool{"/v1/transit": true, "/v1/departures": true, "/v1/reach": true}
+
 type handler func(p Params, r *http.Request) (any, error)
 type rawBody struct {
 	typ string
@@ -234,7 +237,7 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 			}
 		}
 		key := ""
-		if useCache {
+		if useCache && !(timed[r.URL.Path] && (p.Get("time") == "" || p.Get("time") == "now")) {
 			key = r.URL.Path + "?" + p.Encode()
 			if c, ok := sv.cached(key); ok {
 				h.Set("X-Cache", "HIT")
@@ -859,6 +862,10 @@ func (sv *Server) reach(p Params, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	pub := p.Get("profile") == "transit"
+	if pub {
+		p.Set("profile", "foot")
+	}
 	prof, err := p.profile()
 	if err != nil {
 		return nil, err
@@ -876,16 +883,21 @@ func (sv *Server) reach(p Params, r *http.Request) (any, error) {
 		lim = append(lim, f)
 	}
 	slices.Sort(lim)
-	opt, err := p.routeOpts(prof)
-	if err != nil {
-		return nil, err
+	var ras *Raster
+	if pub {
+		ras, err = sv.transitReach(p, lim)
+	} else {
+		opt, err := p.routeOpts(prof)
+		if err != nil {
+			return nil, err
+		}
+		if !opt.active {
+			opt = nil
+		} else if opt.kind != "fastest" || opt.avoid|opt.prefer != 0 || opt.hills > 0 {
+			return nil, bad("dosah umí jen parametry, které mění čas nebo zakazují cesty (exclude, speed, bike, rozměry…), ne avoid, prefer, hills a type")
+		}
+		ras, err = sv.s.reachableFor(at, prof, lim[len(lim)-1]*60, p.Get("reverse") == "true", opt)
 	}
-	if !opt.active {
-		opt = nil
-	} else if opt.kind != "fastest" || opt.avoid|opt.prefer != 0 || opt.hills > 0 {
-		return nil, bad("dosah umí jen parametry, které mění čas nebo zakazují cesty (exclude, speed, bike, rozměry…), ne avoid, prefer, hills a type")
-	}
-	ras, err := sv.s.reachableFor(at, prof, lim[len(lim)-1]*60, p.Get("reverse") == "true", opt)
 	if err != nil {
 		return nil, err
 	}
@@ -894,7 +906,7 @@ func (sv *Server) reach(p Params, r *http.Request) (any, error) {
 		if i < len(lim)-1 {
 			b = append(b, ',')
 		}
-		b = append(b, fmt.Sprintf(`{"type":"Feature","properties":{"minutes":%g,"profile":"%s"},"geometry":{"type":"MultiPolygon","coordinates":[`, lim[i], profName[prof])...)
+		b = append(b, fmt.Sprintf(`{"type":"Feature","properties":{"minutes":%g,"profile":"%s"},"geometry":{"type":"MultiPolygon","coordinates":[`, lim[i], map[bool]string{true: "transit", false: profName[prof]}[pub])...)
 		var outer, holes [][]Pt
 		for _, g := range ras.outline(uint32(lim[i] * 60000)) {
 			if ringArea(g) < 0 {
@@ -1217,6 +1229,10 @@ func (sv *Server) history(p Params, r *http.Request) (any, error) {
 }
 func (sv *Server) status(p Params, r *http.Request) (any, error) {
 	s := sv.s
+	var tinfo any
+	if t := s.transit.Load(); t != nil {
+		tinfo = map[string]any{"stops": len(t.stops), "trips": len(t.trips), "updated": t.Modified}
+	}
 	upd := map[string]any{}
 	if u := s.upd.Load(); u != nil {
 		upd["source"], upd["checked_at"] = u.Source, iso(u.At)
@@ -1236,7 +1252,7 @@ func (sv *Server) status(p Params, r *http.Request) (any, error) {
 		}
 	}
 	return map[string]any{"data_time": iso(s.time), "lag_s": time.Now().Unix() - s.time, "sequence": s.seq, "objects": s.seg.Meta.Objects, "nodes": s.seg.nodes.n, "live_changes": len(s.delta), "history_from": iso(s.seg0()), "history_entries": s.hist.n,
-		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "authors": s.users.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
+		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "timetables": tinfo, "authors": s.users.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
 }
 
 var reAsset = regexp.MustCompile(`"/assets/([a-z.]+)"`)
@@ -1265,6 +1281,9 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/reverse", sv.api(1, true, true, sv.reverse))
 	m.HandleFunc("/v1/near", sv.api(1, true, true, sv.near))
 	m.HandleFunc("/v1/route", sv.api(1, true, true, sv.route))
+	m.HandleFunc("/v1/transit", sv.api(3, true, true, sv.transitPlan))
+	m.HandleFunc("/v1/departures", sv.api(1, true, true, sv.departures))
+	m.HandleFunc("/v1/stops", sv.api(.5, true, true, sv.transitStops))
 	m.HandleFunc("/v1/elevation", sv.api(1, true, true, sv.elevation))
 	m.HandleFunc("/v1/matrix", sv.api(5, true, true, sv.matrix))
 	m.HandleFunc("/v1/reach", sv.api(2, true, true, sv.reach))
@@ -1406,6 +1425,10 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 		go s.follow(compactAt)
 	}
 	go s.keepUsers()
+	if t, err := openTransit(data + "/transit.bin"); err == nil {
+		s.transit.Store(t)
+	}
+	go s.keepTransit()
 	go func() {
 		for range time.Tick(10 * time.Minute) {
 			sv.limits.Range(func(k, v any) bool {
