@@ -1,0 +1,1252 @@
+[
+ {
+  "group": "Hledání míst",
+  "path": "/v1/ask",
+  "title": "Otázka běžnou češtinou",
+  "desc": "Rozumí druhu místa, obci, otevírací době, dochozí vzdálenosti i trase. Řídí se pevnými pravidly, ne umělou inteligencí, takže stejná otázka dá vždy stejný výklad. Pole understood říká, jak dotaz pochopil, used obsahuje použité filtry.",
+  "cost": 2,
+  "params": [
+   [
+    "q",
+    "text",
+    "!",
+    "Otázka, nejvýš 300 znaků",
+    "lékárna v Domažlicích"
+   ],
+   [
+    "lat",
+    "číslo",
+    "",
+    "Tvoje šířka, když v otázce není místo",
+    ""
+   ],
+   [
+    "lon",
+    "číslo",
+    "",
+    "Tvoje délka",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "30",
+    "Nejvyšší počet výsledků, nejvýš 100",
+    ""
+   ]
+  ],
+  "example": "/v1/ask?q=kavárny v Plzni otevřené v 18:00",
+  "type": ""
+ },
+ {
+  "group": "Hledání míst",
+  "path": "/v1/search",
+  "title": "Adresy a místa",
+  "desc": "Najde obec, ulici, adresu i pojmenované místo. Snese chybějící diakritiku a překlepy. Výsledky jsou seřazené podle score, se zadanou polohou mají přednost blízké.",
+  "cost": 1,
+  "params": [
+   [
+    "q",
+    "text",
+    "!",
+    "Hledaný text",
+    "namesti republiki plzen"
+   ],
+   [
+    "lat",
+    "číslo",
+    "",
+    "Střed, ke kterému se má přihlížet",
+    ""
+   ],
+   [
+    "lon",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "bbox",
+    "text",
+    "",
+    "Výřez jako jih,západ,sever,východ",
+    "49.73,13.35,49.76,13.40"
+   ],
+   [
+    "tags",
+    "ano/ne",
+    "false",
+    "true přidá všechny tagy objektu",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "10",
+    "Nejvyšší počet výsledků, nejvýš 50",
+    ""
+   ]
+  ],
+  "example": "/v1/search?q=Koterovská 43 Plzeň",
+  "type": ""
+ },
+ {
+  "group": "Hledání míst",
+  "path": "/v1/suggest",
+  "title": "Našeptávání",
+  "desc": "Jako search, ale poslední slovo bere jako rozepsané. Posílej ho s malou prodlevou, třeba 150 ms po stisku klávesy.",
+  "cost": 0.4,
+  "params": [
+   [
+    "q",
+    "text",
+    "!",
+    "Rozepsaný text",
+    "náměs"
+   ],
+   [
+    "lat",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "lon",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "10",
+    "Nejvyšší počet výsledků, nejvýš 50",
+    ""
+   ]
+  ],
+  "example": "/v1/suggest?q=náměs&lat=49.7475&lon=13.3776&limit=5",
+  "type": ""
+ },
+ {
+  "group": "Hledání míst",
+  "path": "/v1/reverse",
+  "title": "Adresa podle souřadnic",
+  "desc": "Vrátí nejbližší adresu do 400 m, nejbližší pojmenovanou ulici, sídlo a správní území.",
+  "cost": 1,
+  "params": [
+   [
+    "lat",
+    "číslo",
+    "!",
+    "Zeměpisná šířka",
+    "49.7475"
+   ],
+   [
+    "lon",
+    "číslo",
+    "!",
+    "Zeměpisná délka",
+    "13.3776"
+   ]
+  ],
+  "example": "/v1/reverse?lat=49.7475&lon=13.3776",
+  "type": ""
+ },
+ {
+  "group": "Hledání míst",
+  "path": "/v1/near",
+  "title": "Nejbližší objekty",
+  "desc": "Nejbližší místa s danými tagy seřazená podle skutečné vzdálenosti, u ploch a čar k jejich okraji. Hledání se samo rozšiřuje, dokud není jisté, že nic bližšího nechybí.",
+  "cost": 1,
+  "params": [
+   [
+    "lat",
+    "číslo",
+    "!",
+    "Zeměpisná šířka",
+    "49.7475"
+   ],
+   [
+    "lon",
+    "číslo",
+    "!",
+    "Zeměpisná délka",
+    "13.3776"
+   ],
+   [
+    "tags",
+    "text",
+    "!",
+    "Podmínky na tagy, viz zápis filtrů",
+    "amenity=cafe|bar"
+   ],
+   [
+    "radius",
+    "číslo",
+    "5000",
+    "Nejvyšší vzdálenost v metrech, do 100 000",
+    ""
+   ],
+   [
+    "open",
+    "text",
+    "",
+    "now, nebo místní čas 2026-12-24T18:00. Neznámý zápis otevírací doby se nepovažuje za otevřeno",
+    "now"
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "10",
+    "Nejvyšší počet výsledků, nejvýš 200",
+    ""
+   ]
+  ],
+  "example": "/v1/near?lat=49.7475&lon=13.3776&tags=amenity=cafe|bar,wheelchair=yes&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Trasy",
+  "path": "/v1/route",
+  "title": "Trasa",
+  "desc": "Nejrychlejší trasa přes zadané body v daném pořadí. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Vrací úseky s pokyny a geometrii.",
+  "cost": 1,
+  "params": [
+   [
+    "points",
+    "text",
+    "!",
+    "2 až 25 bodů jako šířka,délka oddělených středníkem",
+    "49.7475,13.3776;49.4405,12.9305"
+   ],
+   [
+    "profile",
+    "text",
+    "car",
+    "car, bike nebo foot",
+    "bike"
+   ],
+   [
+    "geometry",
+    "text",
+    "geojson",
+    "geojson, polyline, polyline6 nebo none",
+    ""
+   ],
+   [
+    "steps",
+    "ano/ne",
+    "true",
+    "false vynechá pokyny",
+    ""
+   ]
+  ],
+  "example": "/v1/route?points=49.7475,13.3776;49.4405,12.9305&profile=bike&geometry=none",
+  "type": ""
+ },
+ {
+  "group": "Trasy",
+  "path": "/v1/matrix",
+  "title": "Tabulka dob jízdy",
+  "desc": "Doby v sekundách mezi každou dvojicí from a to. Bez to se počítá from proti sobě. null znamená, že cesta nevede.",
+  "cost": 5,
+  "params": [
+   [
+    "from",
+    "text",
+    "!",
+    "1 až 100 bodů",
+    "49.7475,13.3776;49.395,13.295"
+   ],
+   [
+    "to",
+    "text",
+    "",
+    "1 až 100 bodů",
+    ""
+   ],
+   [
+    "profile",
+    "text",
+    "car",
+    "car, bike nebo foot",
+    "bike"
+   ]
+  ],
+  "example": "/v1/matrix?from=49.7475,13.3776;49.4405,12.9305;49.395,13.295",
+  "type": ""
+ },
+ {
+  "group": "Trasy",
+  "path": "/v1/reach",
+  "title": "Kam se dostanu do času",
+  "desc": "Oblast dosažitelná do zadaných minut jako GeoJSON, pro každý čas jeden polygon od největšího.",
+  "cost": 2,
+  "params": [
+   [
+    "lat",
+    "číslo",
+    "!",
+    "Zeměpisná šířka",
+    "49.7475"
+   ],
+   [
+    "lon",
+    "číslo",
+    "!",
+    "Zeměpisná délka",
+    "13.3776"
+   ],
+   [
+    "minutes",
+    "text",
+    "10",
+    "Nejvýš 6 hodnot od 1 do 120",
+    "5,10,15"
+   ],
+   [
+    "profile",
+    "text",
+    "car",
+    "car, bike nebo foot",
+    "bike"
+   ],
+   [
+    "reverse",
+    "ano/ne",
+    "false",
+    "true počítá, odkud se dá na místo dostat",
+    ""
+   ]
+  ],
+  "example": "/v1/reach?lat=49.7475&lon=13.3776&minutes=5,10&profile=foot",
+  "type": "application/geo+json"
+ },
+ {
+  "group": "Trasy",
+  "path": "/v1/along",
+  "title": "Místa podél trasy",
+  "desc": "Místa, ke kterým stačí sjet z trasy nejvýš o zadaný počet sekund. detour_s je skutečná zajížďka, arrival_s čas dojezdu na místo.",
+  "cost": 3,
+  "params": [
+   [
+    "points",
+    "text",
+    "!",
+    "Začátek a cíl",
+    "49.7475,13.3776;49.4405,12.9305"
+   ],
+   [
+    "tags",
+    "text",
+    "!",
+    "Podmínky na tagy, viz zápis filtrů",
+    "amenity=cafe|bar"
+   ],
+   [
+    "detour",
+    "číslo",
+    "300",
+    "Nejvyšší zajížďka v sekundách, do 3600",
+    ""
+   ],
+   [
+    "profile",
+    "text",
+    "car",
+    "car, bike nebo foot",
+    "bike"
+   ],
+   [
+    "open",
+    "text",
+    "",
+    "now, nebo místní čas 2026-12-24T18:00. Neznámý zápis otevírací doby se nepovažuje za otevřeno",
+    "now"
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "50",
+    "Nejvyšší počet výsledků, nejvýš 200",
+    ""
+   ]
+  ],
+  "example": "/v1/along?points=49.7475,13.3776;49.4405,12.9305&tags=amenity=fuel&detour=120&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Dotazy a objekty",
+  "path": "/v1/query",
+  "title": "Overpass QL",
+  "desc": "Dotaz v jazyce Overpass QL, metodou GET i POST. Formát určuje nastavení [out:…]. Přehled jazyka je níže na stránce.",
+  "cost": 2,
+  "params": [
+   [
+    "data",
+    "text",
+    "!",
+    "Text dotazu",
+    ""
+   ]
+  ],
+  "example": "/v1/query?data=[out:json];node[\"amenity\"=\"cafe\"](49.74,13.37,49.75,13.39);out 3;",
+  "type": ""
+ },
+ {
+  "group": "Dotazy a objekty",
+  "path": "/api/interpreter",
+  "title": "Overpass, stejná adresa",
+  "desc": "Totéž na adrese, kterou čekají nástroje pro Overpass.",
+  "cost": 2,
+  "params": [
+   [
+    "data",
+    "text",
+    "!",
+    "Text dotazu",
+    ""
+   ]
+  ],
+  "example": "/api/interpreter?data=[out:csv(::id,name;true;\",\")];node[\"amenity\"=\"cafe\"](49.74,13.37,49.75,13.39);out 3;",
+  "type": "text/csv"
+ },
+ {
+  "group": "Dotazy a objekty",
+  "path": "/v1/object/{type}/{id}",
+  "title": "Jeden objekt",
+  "desc": "Objekt jako GeoJSON s tagy, verzí a autorem. S parametrem at i jeho dřívější podoba.",
+  "cost": 1,
+  "params": [
+   [
+    "type",
+    "text",
+    "!",
+    "node, way nebo relation",
+    "way"
+   ],
+   [
+    "id",
+    "celé číslo",
+    "!",
+    "Číslo objektu",
+    "1112691992"
+   ],
+   [
+    "at",
+    "text",
+    "",
+    "Čas od spuštění historie, třeba 2026-12-18T12:00:00Z nebo 24h",
+    ""
+   ]
+  ],
+  "example": "/v1/object/way/1112691992",
+  "type": "application/geo+json"
+ },
+ {
+  "group": "Změny a historie",
+  "path": "/v1/changes",
+  "title": "Seznam změn",
+  "desc": "Co v oblasti vzniklo, změnilo se, zaniklo nebo se posunulo. tags_changed má u každého klíče dvojici [bylo, je].",
+  "cost": 2,
+  "params": [
+   [
+    "bbox",
+    "text",
+    "",
+    "Výřez jako jih,západ,sever,východ",
+    "49.73,13.35,49.76,13.40"
+   ],
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo hraniční relace kraje, okresu, obce či její části",
+    "Plzeň"
+   ],
+   [
+    "from",
+    "text",
+    "24h",
+    "Začátek: čas 2026-12-18T10:00:00Z, nebo stáří 24h",
+    "24h"
+   ],
+   [
+    "to",
+    "text",
+    "teď",
+    "Konec ve stejném zápisu",
+    ""
+   ],
+   [
+    "tags",
+    "text",
+    "",
+    "Podmínky na tagy, viz zápis filtrů",
+    "amenity=cafe|bar"
+   ],
+   [
+    "type",
+    "text",
+    "",
+    "node, way nebo relation",
+    ""
+   ],
+   [
+    "action",
+    "text",
+    "",
+    "create, modify, delete nebo geometry (posun uzlů cesty)",
+    ""
+   ],
+   [
+    "user",
+    "text",
+    "",
+    "Jméno přispěvatele",
+    ""
+   ],
+   [
+    "order",
+    "text",
+    "",
+    "desc vrátí nejnovější jako první",
+    ""
+   ],
+   [
+    "geometry",
+    "ano/ne",
+    "false",
+    "true přidá celou starou i novou podobu",
+    ""
+   ],
+   [
+    "untagged",
+    "ano/ne",
+    "false",
+    "true přidá i uzly bez tagů",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "200",
+    "Nejvyšší počet výsledků, nejvýš 2000",
+    ""
+   ]
+  ],
+  "example": "/v1/changes?area=Plzeň&from=48h&order=desc&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Změny a historie",
+  "path": "/v1/changes/points",
+  "title": "Změny k přehrání",
+  "desc": "Úsporný seznam pro animace: [sekundy od from, šířka, délka, druh]. Druhy popisuje actions. Nejvýš 60 000 bodů, kolik se nevešlo, říká skipped.",
+  "cost": 3,
+  "params": [
+   [
+    "bbox",
+    "text",
+    "",
+    "Výřez jako jih,západ,sever,východ",
+    "49.73,13.35,49.76,13.40"
+   ],
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo hraniční relace kraje, okresu, obce či její části",
+    "Plzeň"
+   ],
+   [
+    "from",
+    "text",
+    "24h",
+    "Začátek: čas 2026-12-18T10:00:00Z, nebo stáří 24h",
+    "24h"
+   ],
+   [
+    "to",
+    "text",
+    "teď",
+    "Konec ve stejném zápisu",
+    ""
+   ]
+  ],
+  "example": "/v1/changes/points?area=Plzeň&from=48h",
+  "type": ""
+ },
+ {
+  "group": "Změny a historie",
+  "path": "/v1/feed",
+  "title": "Odběr RSS",
+  "desc": "Posledních 100 změn ve formátu Atom pro čtečky RSS. Zadej aspoň jedno z area, bbox, tags nebo user.",
+  "cost": 2,
+  "params": [
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo hraniční relace kraje, okresu, obce či její části",
+    "Plzeň"
+   ],
+   [
+    "bbox",
+    "text",
+    "",
+    "Výřez jako jih,západ,sever,východ",
+    "49.73,13.35,49.76,13.40"
+   ],
+   [
+    "tags",
+    "text",
+    "",
+    "Podmínky na tagy, viz zápis filtrů",
+    "amenity=cafe|bar"
+   ],
+   [
+    "user",
+    "text",
+    "",
+    "Jméno přispěvatele",
+    ""
+   ],
+   [
+    "action",
+    "text",
+    "",
+    "Jen create, modify, delete nebo geometry",
+    ""
+   ],
+   [
+    "from",
+    "text",
+    "168h",
+    "Jak daleko do minulosti",
+    ""
+   ]
+  ],
+  "example": "/v1/feed?area=Plzeň&tags=amenity",
+  "type": "application/atom+xml"
+ },
+ {
+  "group": "Změny a historie",
+  "path": "/v1/history/{type}/{id}",
+  "title": "Historie objektu",
+  "desc": "versions obsahuje všechny verze z openstreetmap.org, local vlastní záznam včetně posunů geometrie. full=false vrátí jen vlastní záznam a nic se nestahuje.",
+  "cost": 3,
+  "params": [
+   [
+    "type",
+    "text",
+    "!",
+    "node, way nebo relation",
+    "way"
+   ],
+   [
+    "id",
+    "celé číslo",
+    "!",
+    "Číslo objektu",
+    "1112691992"
+   ],
+   [
+    "full",
+    "ano/ne",
+    "true",
+    "false vynechá dotaz na openstreetmap.org",
+    ""
+   ]
+  ],
+  "example": "/v1/history/way/1112691992",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/stats",
+  "title": "Statistiky území",
+  "desc": "Všechny ukazatele jednoho území po skupinách, bez area celé Česko. Jednotky skupin jsou v units, co tam není, je počet. Znak ? znamená neuvedeno, * ostatní hodnoty.",
+  "cost": 1,
+  "params": [
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo hraniční relace kraje, okresu, obce či její části",
+    "Plzeň"
+   ]
+  ],
+  "example": "/v1/stats?area=Plzeň",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/stats/areas",
+  "title": "Hledání území",
+  "desc": "Našeptávání krajů, okresů, obcí a jejich částí.",
+  "cost": 0.4,
+  "params": [
+   [
+    "q",
+    "text",
+    "!",
+    "Začátek názvu",
+    "plz"
+   ]
+  ],
+  "example": "/v1/stats/areas?q=plz",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/stats/rank",
+  "title": "Žebříček území",
+  "desc": "Porovná území podle jednoho ukazatele, zapsaného skupina:hodnota. Více hodnot spojuje svislítko.",
+  "cost": 2,
+  "params": [
+   [
+    "metric",
+    "text",
+    "!",
+    "Třeba surfcar:asphalt nebo land:forest|wood",
+    "surfcar:asphalt"
+   ],
+   [
+    "level",
+    "celé číslo",
+    "4",
+    "4 kraj, 5 okres, 8 obec, 9 městská část, 10 část obce",
+    ""
+   ],
+   [
+    "per",
+    "text",
+    "total",
+    "total, share (podíl ve skupině v %), km2 nebo capita (na 1 000 obyvatel)",
+    "share"
+   ],
+   [
+    "in",
+    "text",
+    "",
+    "Jen uvnitř tohoto území",
+    "Plzeňský kraj"
+   ],
+   [
+    "min",
+    "číslo",
+    "0",
+    "Vynechá území, kde je základ menší",
+    ""
+   ],
+   [
+    "order",
+    "text",
+    "desc",
+    "asc řadí od nejmenšího",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "50",
+    "Nejvyšší počet výsledků, nejvýš 7000",
+    ""
+   ]
+  ],
+  "example": "/v1/stats/rank?metric=surfcar:asphalt&level=5&per=share&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/stats/trend",
+  "title": "Vývoj po dnech",
+  "desc": "Denní hodnoty pro celé Česko od 19. 12. 2026, buď pro ukazatel, nebo pro klíč.",
+  "cost": 1,
+  "params": [
+   [
+    "metric",
+    "text",
+    "",
+    "Ukazatel jako u rank",
+    "surfcar:asphalt"
+   ],
+   [
+    "key",
+    "text",
+    "",
+    "Nebo klíč tagu",
+    "surface"
+   ]
+  ],
+  "example": "/v1/stats/trend?metric=surfcar:asphalt",
+  "type": ""
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/stats/shapes",
+  "title": "Zjednodušené obrysy",
+  "desc": "Hranice území pro kreslení map. id odpovídá id v rank. Nejsou určené k přesnému měření.",
+  "cost": 3,
+  "params": [
+   [
+    "level",
+    "celé číslo",
+    "4",
+    "Úroveň jako u rank",
+    ""
+   ],
+   [
+    "in",
+    "text",
+    "",
+    "Jen uvnitř území, obrysy jsou pak podrobnější",
+    "Plzeňský kraj"
+   ]
+  ],
+  "example": "/v1/stats/shapes?level=5&in=Plzeňský kraj",
+  "type": "application/geo+json"
+ },
+ {
+  "group": "Statistiky",
+  "path": "/v1/stats/contributors",
+  "title": "Přispěvatelé",
+  "desc": "Kdo v posledních dnech mapoval a kolik toho změnil. Lomové body cest se nepočítají.",
+  "cost": 1,
+  "params": [
+   [
+    "days",
+    "celé číslo",
+    "7",
+    "1 až 366 dnů",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "50",
+    "Nejvyšší počet výsledků, nejvýš 500",
+    ""
+   ]
+  ],
+  "example": "/v1/stats/contributors?days=7&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Tagy",
+  "path": "/v1/tags",
+  "title": "Klíče používané v Česku",
+  "desc": "Klíče seřazené podle počtu objektů.",
+  "cost": 1,
+  "params": [
+   [
+    "q",
+    "text",
+    "",
+    "Část názvu klíče",
+    "surface"
+   ],
+   [
+    "offset",
+    "celé číslo",
+    "0",
+    "Kolik přeskočit",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "50",
+    "Nejvyšší počet výsledků, nejvýš 1000",
+    ""
+   ]
+  ],
+  "example": "/v1/tags?limit=3",
+  "type": ""
+ },
+ {
+  "group": "Tagy",
+  "path": "/v1/tags/info",
+  "title": "Podrobnosti o klíči nebo tagu",
+  "desc": "Hodnoty, kombinace, kraje, délka, plocha, rok poslední úpravy a mřížka výskytu. U četných tagů jde kromě počtů o odhad ze vzorku, pozná se podle estimate.",
+  "cost": 3,
+  "params": [
+   [
+    "key",
+    "text",
+    "!",
+    "Klíč",
+    "surface"
+   ],
+   [
+    "value",
+    "text",
+    "",
+    "Hodnota",
+    "asphalt"
+   ],
+   [
+    "q",
+    "text",
+    "",
+    "Hledání v hodnotách",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "40",
+    "Nejvyšší počet výsledků, nejvýš 500",
+    ""
+   ]
+  ],
+  "example": "/v1/tags/info?key=surface&limit=3",
+  "type": ""
+ },
+ {
+  "group": "Tagy",
+  "path": "/v1/tags/rising",
+  "title": "Co přibývá a ubývá",
+  "desc": "Čistý přírůstek tagů spočítaný ze skutečných změn.",
+  "cost": 3,
+  "params": [
+   [
+    "hours",
+    "celé číslo",
+    "24",
+    "1 až 168 hodin",
+    ""
+   ]
+  ],
+  "example": "/v1/tags/rising?hours=24",
+  "type": ""
+ },
+ {
+  "group": "Tagy",
+  "path": "/v1/tags/typos",
+  "title": "Možné překlepy",
+  "desc": "Vzácné zápisy, které se od běžného liší jedním písmenem. Vždy je ověř.",
+  "cost": 3,
+  "params": [],
+  "example": "/v1/tags/typos",
+  "type": ""
+ },
+ {
+  "group": "Kontrola mapy",
+  "path": "/v1/qa",
+  "title": "Místa k ověření",
+  "desc": "Projde oblast a najde chybějící údaje, zastaralé tagy, překlepy, nenapojené a křížící se cesty nebo dvojitě zakreslená místa. Nejde o jisté chyby, vždy je ověř. Oblast smí mít nejvýš 1 500 km².",
+  "cost": 4,
+  "params": [
+   [
+    "bbox",
+    "text",
+    "",
+    "Výřez jako jih,západ,sever,východ",
+    "49.73,13.35,49.76,13.40"
+   ],
+   [
+    "area",
+    "text",
+    "",
+    "Název nebo číslo hraniční relace kraje, okresu, obce či její části",
+    "Plzeň"
+   ],
+   [
+    "lat",
+    "číslo",
+    "",
+    "Střed, výsledky se řadí podle vzdálenosti",
+    ""
+   ],
+   [
+    "lon",
+    "číslo",
+    "",
+    "",
+    ""
+   ],
+   [
+    "radius",
+    "číslo",
+    "700",
+    "Okolí středu v metrech, do 8 000",
+    ""
+   ],
+   [
+    "checks",
+    "text",
+    "všechny",
+    "surface, maxspeed, hours, old, typo, deprecated, fixme, address, open_area, gap, crossing, duplicate",
+    "gap,crossing"
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "300",
+    "Nejvyšší počet výsledků, nejvýš 2000",
+    ""
+   ]
+  ],
+  "example": "/v1/qa?bbox=49.74,13.36,49.76,13.40&limit=2",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/search",
+  "title": "Jako Nominatim: hledání",
+  "desc": "Odpověď ve tvaru Nominatimu. Umí q nebo street, city a postalcode.",
+  "cost": 1,
+  "params": [
+   [
+    "q",
+    "text",
+    "",
+    "Hledaný text",
+    "Klatovy"
+   ],
+   [
+    "street",
+    "text",
+    "",
+    "",
+    ""
+   ],
+   [
+    "city",
+    "text",
+    "",
+    "",
+    ""
+   ],
+   [
+    "postalcode",
+    "text",
+    "",
+    "",
+    ""
+   ],
+   [
+    "limit",
+    "celé číslo",
+    "10",
+    "Nejvyšší počet výsledků, nejvýš 50",
+    ""
+   ]
+  ],
+  "example": "/search?q=Klatovy&limit=1",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/reverse",
+  "title": "Jako Nominatim: adresa bodu",
+  "desc": "Odpověď ve tvaru Nominatimu.",
+  "cost": 1,
+  "params": [
+   [
+    "lat",
+    "číslo",
+    "!",
+    "Zeměpisná šířka",
+    "49.7475"
+   ],
+   [
+    "lon",
+    "číslo",
+    "!",
+    "Zeměpisná délka",
+    "13.3776"
+   ]
+  ],
+  "example": "/reverse?lat=49.7475&lon=13.3776",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/route/v1/{profile}/{coordinates}",
+  "title": "Jako OSRM: trasa",
+  "desc": "Souřadnice jsou tady jako délka,šířka. Úseky nemají pokyny.",
+  "cost": 1,
+  "params": [
+   [
+    "profile",
+    "text",
+    "!",
+    "driving, cycling nebo walking",
+    "driving"
+   ],
+   [
+    "coordinates",
+    "text",
+    "!",
+    "délka,šířka;délka,šířka",
+    "13.3776,49.7475;12.9305,49.4405"
+   ],
+   [
+    "overview",
+    "text",
+    "full",
+    "false vynechá geometrii",
+    ""
+   ],
+   [
+    "geometries",
+    "text",
+    "polyline",
+    "polyline, polyline6 nebo geojson",
+    ""
+   ]
+  ],
+  "example": "/route/v1/driving/13.3776,49.7475;12.9305,49.4405?overview=false",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/api/4/keys/all",
+  "title": "Jako taginfo: všechny klíče",
+  "desc": "Odpověď ve tvaru taginfo verze 4, data jen za Česko.",
+  "cost": 1,
+  "params": [
+   [
+    "query",
+    "text",
+    "",
+    "Část názvu",
+    ""
+   ],
+   [
+    "rp",
+    "celé číslo",
+    "100",
+    "Na stránku, do 999",
+    ""
+   ],
+   [
+    "page",
+    "celé číslo",
+    "1",
+    "Stránka",
+    ""
+   ]
+  ],
+  "example": "/api/4/keys/all?rp=2",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/api/4/key/values",
+  "title": "Jako taginfo: hodnoty klíče",
+  "desc": "Odpověď ve tvaru taginfo verze 4, data jen za Česko.",
+  "cost": 1,
+  "params": [
+   [
+    "key",
+    "text",
+    "!",
+    "Klíč",
+    "surface"
+   ],
+   [
+    "query",
+    "text",
+    "",
+    "Část hodnoty",
+    ""
+   ],
+   [
+    "rp",
+    "celé číslo",
+    "100",
+    "Na stránku",
+    ""
+   ],
+   [
+    "page",
+    "celé číslo",
+    "1",
+    "Stránka",
+    ""
+   ]
+  ],
+  "example": "/api/4/key/values?key=surface&rp=2",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/api/4/key/stats",
+  "title": "Jako taginfo: počty klíče",
+  "desc": "Odpověď ve tvaru taginfo verze 4, data jen za Česko.",
+  "cost": 1,
+  "params": [
+   [
+    "key",
+    "text",
+    "!",
+    "Klíč",
+    "surface"
+   ]
+  ],
+  "example": "/api/4/key/stats?key=surface",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/api/4/tag/stats",
+  "title": "Jako taginfo: počty tagu",
+  "desc": "Odpověď ve tvaru taginfo verze 4, data jen za Česko.",
+  "cost": 1,
+  "params": [
+   [
+    "key",
+    "text",
+    "!",
+    "Klíč",
+    "surface"
+   ],
+   [
+    "value",
+    "text",
+    "!",
+    "Hodnota",
+    "asphalt"
+   ]
+  ],
+  "example": "/api/4/tag/stats?key=surface&value=asphalt",
+  "type": ""
+ },
+ {
+  "group": "Náhrada jiných služeb",
+  "path": "/api/status",
+  "title": "Jako Overpass: stav",
+  "desc": "Textový stav pro nástroje, které se na něj ptají.",
+  "cost": 0.2,
+  "params": [],
+  "example": "/api/status",
+  "type": "text/plain"
+ },
+ {
+  "group": "Server",
+  "path": "/v1/status",
+  "title": "Stav serveru",
+  "desc": "lag_s je stáří dat v sekundách, update zdroj a čas poslední kontroly, případně chyba. routing, stats a authors říkají, co je po startu připravené.",
+  "cost": 0.2,
+  "params": [],
+  "example": "/v1/status",
+  "type": ""
+ },
+ {
+  "group": "Server",
+  "path": "/openapi.json",
+  "title": "Strojový popis API",
+  "desc": "OpenAPI 3.1 pro generování klientů nebo import do Postmanu.",
+  "cost": 1,
+  "params": [],
+  "example": "/openapi.json",
+  "type": ""
+ }
+]

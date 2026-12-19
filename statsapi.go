@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -767,8 +768,19 @@ func (sv *Server) tagRising(p Params, r *http.Request) (any, error) {
 	})
 }
 
+// Jazykové přípony (name:be, name:de) se liší právem.
+var reLang = regexp.MustCompile(`:[a-z]{2,3}([-_][A-Za-z]+)?$`)
+
 // Platné zápisy, které se jen náhodou podobají běžnějším.
 var validRare = map[string]bool{"services": true, "tower": true, "stairs": true, "houses": true, "garage": true, "shops": true}
+
+type typoRow struct {
+	Key    string `json:"key"`
+	Value  string `json:"value,omitempty"`
+	Count  int32  `json:"count"`
+	Better string `json:"suggestion"`
+	Common int32  `json:"suggestion_count"`
+}
 
 func (sv *Server) tagTypos(p Params, r *http.Request) (any, error) {
 	st, err := sv.st()
@@ -776,13 +788,7 @@ func (sv *Server) tagTypos(p Params, r *http.Request) (any, error) {
 		return nil, err
 	}
 	return sv.memo.get("typos", 30*time.Minute, func() (any, error) {
-		type row struct {
-			Key    string `json:"key"`
-			Value  string `json:"value,omitempty"`
-			Count  int32  `json:"count"`
-			Better string `json:"suggestion"`
-			Common int32  `json:"suggestion_count"`
-		}
+		type row = typoRow
 		type ent struct {
 			s string
 			n int32
@@ -796,7 +802,7 @@ func (sv *Server) tagTypos(p Params, r *http.Request) (any, error) {
 				}
 			}
 			for _, e := range all {
-				if validRare[e.s] || e.n > 15 || len(e.s) < 5 || strings.ContainsAny(e.s, "0123456789;") {
+				if validRare[e.s] || reLang.MatchString(e.s) || e.n > 15 || len(e.s) < 5 || strings.ContainsAny(e.s, "0123456789;") {
 					continue
 				}
 				for _, b := range big {

@@ -1,63 +1,50 @@
 <!DOCTYPE html>
-<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dokumentace GreenAPI</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/assets/app.css"></head><body><main class="doc">
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GreenAPI – dokumentace</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/assets/app.css"></head><body><main class="docs"><nav id="toc" aria-label="Obsah"></nav><article class="doc">
 <h1>Mapa Česka v jednom API</h1>
-<p>Dotazy, adresy, trasy i historie změn nad daty OpenStreetMap. Data se obnovují každou minutu. Klíč není potřeba, odpovědi jsou JSON a fungují i z prohlížeče.</p>
-<h2>Přehled</h2><table><thead><tr><th>Adresa</th><th>Co umí</th></tr></thead><tbody>
-<tr><td><code>/v1/ask?q=</code></td><td>Otázka běžnou češtinou podle pevných pravidel</td></tr>
-<tr><td><code>/v1/search?q=</code></td><td>Adresy a místa, snese překlepy i chybějící diakritiku. Volitelně <code>lat</code>, <code>lon</code>, <code>bbox</code>, <code>limit</code>, <code>tags=true</code></td></tr>
-<tr><td><code>/v1/suggest?q=</code></td><td>Totéž pro našeptávání při psaní</td></tr>
-<tr><td><code>/v1/reverse?lat=&amp;lon=</code></td><td>Nejbližší adresa, ulice a sídlo k bodu</td></tr>
-<tr><td><code>/v1/near?lat=&amp;lon=&amp;tags=</code></td><td>Nejbližší objekty. <code>radius</code> v metrech, <code>open=now</code> nebo místní čas</td></tr>
-<tr><td><code>/v1/route?points=</code></td><td>Trasa přes 2 až 25 bodů, <code>profile</code> je <code>car</code>, <code>bike</code> nebo <code>foot</code>, <code>geometry</code> je <code>geojson</code>, <code>polyline</code>, <code>polyline6</code> nebo <code>none</code></td></tr>
-<tr><td><code>/v1/matrix?from=&amp;to=</code></td><td>Doby jízdy mezi až 100 × 100 body</td></tr>
-<tr><td><code>/v1/reach?lat=&amp;lon=&amp;minutes=5,10</code></td><td>Kam se dá dojít nebo dojet. S <code>reverse=true</code> odkud</td></tr>
-<tr><td><code>/v1/along?points=&amp;tags=&amp;detour=</code></td><td>Místa podél trasy s nejvyšší zajížďkou v sekundách</td></tr>
-<tr><td><code>/v1/changes?bbox=&amp;from=24h</code></td><td>Co se změnilo. Filtry <code>tags</code>, <code>type</code>, <code>user</code>, <code>to</code>, <code>geometry=true</code></td></tr>
-<tr><td><code>/v1/history/way/1112691992</code></td><td>Všechny verze objektu včetně posunů geometrie. Starší verze se berou z openstreetmap.org</td></tr>
-<tr><td><code>/v1/object/way/1112691992?at=</code></td><td>Objekt jako GeoJSON, i ke zvolenému času</td></tr>
-<tr><td><code>/v1/query</code>, <code>/api/interpreter</code></td><td>Overpass QL</td></tr><tr><td><code>/v1/stats?area=Plzeň</code></td><td>Statistiky území: km cest a povrchů, budovy, krajina, místa. Území je název nebo číslo hraniční relace, bez něj celé Česko</td></tr>
-<tr><td><code>/v1/stats/rank?metric=&amp;level=&amp;per=</code></td><td>Žebříček. Ukazatel třeba <code>surfcar:asphalt</code>, úroveň 4 kraj, 5 okres, 8 obec, 9 a 10 části, <code>per</code> je <code>total</code>, <code>share</code>, <code>km2</code> nebo <code>capita</code>, zúžení přes <code>in</code></td></tr>
-<tr><td><code>/v1/stats/trend</code>, <code>/shapes</code>, <code>/areas</code>, <code>/contributors</code></td><td>Vývoj po dnech, zjednodušené obrysy, hledání území a přispěvatelé</td></tr>
-<tr><td><code>/v1/tags</code>, <code>/v1/tags/info?key=&amp;value=</code></td><td>Klíče a hodnoty v Česku, jejich délka, plocha, kraje a kombinace</td></tr>
-<tr><td><code>/v1/tags/rising</code>, <code>/v1/tags/typos</code></td><td>Co přibývá a ubývá, možné překlepy</td></tr>
-<tr><td><code>/api/4/keys/all</code>, <code>key/values</code>, <code>key/stats</code>, <code>tag/stats</code></td><td>Základní adresy ve tvaru taginfo</td></tr><tr><td><code>/v1/status</code></td><td>Stáří dat a stav serveru</td></tr></tbody></table>
-<h2>Příklady</h2><pre><code>curl -G ADRESA/v1/ask --data-urlencode 'q=kavárny v Plzni otevřené v 18:00'
-curl 'ADRESA/v1/near?lat=49.7475&amp;lon=13.3776&amp;tags=amenity=cafe|bar,wheelchair=yes&amp;open=now'
-curl 'ADRESA/v1/route?points=49.7475,13.3776;49.4405,12.9305&amp;profile=bike'
-curl 'ADRESA/v1/along?points=49.7475,13.3776;49.4405,12.9305&amp;tags=amenity=fuel&amp;detour=180'
-curl 'ADRESA/v1/changes?bbox=49.7,13.3,49.8,13.5&amp;from=24h&amp;tags=highway'</code></pre>
-<p>Zápis <code>tags</code>: <code>klíč=hodnota</code>, více hodnot <code>a|b</code>, výraz <code>name~pivo</code>, opak <code>fee!=yes</code> a <code>!name</code>. Podmínky se oddělují čárkou a musí platit všechny.</p>
-<h2>Overpass QL</h2><p>Funguje <code>node</code>, <code>way</code>, <code>rel</code>, <code>nwr</code>, <code>area</code>, filtry tagů včetně regulárních výrazů, <code>bbox</code>, <code>around</code>, <code>poly</code>, <code>area</code>, <code>pivot</code>, <code>id</code>, <code>newer</code>, <code>changed</code>, <code>if</code>, sjednocení, rozdíl, rekurze <code>&gt;</code> <code>&gt;&gt;</code> <code>&lt;</code> <code>&lt;&lt;</code>, vazby <code>(w)</code> <code>(r:"role")</code> <code>(bn)</code> <code>(bw)</code> <code>(br)</code>, <code>foreach</code>, <code>if</code>, <code>is_in</code>, <code>map_to_area</code> a všechny běžné tvary <code>out</code>. Výstup je <code>json</code>, <code>xml</code>, <code>csv</code> a navíc <code>geojson</code>.</p><p>Rozšíření, která Overpass nemá:</p>
-<pre><code>// restaurace do 10 minut chůze od nádraží, otevřené na Štědrý den v 11:00
-nwr["amenity"="restaurant"](reach:foot,600,49.7434,13.3885)(open:"2026-12-24T11:00");
-out center;
-
-// hledání slov v názvu přes index, i bez diakritiky
-nwr(text:"pivovar plzen"); out center;
-
-// plocha v metrech čtverečních
-way["building"](49.74,13.37,49.75,13.39)(if: area() &gt; 5000); out geom;
-
-// stav mapy k minulému okamžiku
-[date:"2026-12-18T12:00:00Z"]; way["highway"](49.74,13.37,49.75,13.39); out count;</code></pre>
-<h3>Výpočty, skupiny a porovnání v čase</h3><pre><code>// počet míst podle druhu
-nwr["amenity"](49.73,13.35,49.76,13.40);
+<p>GreenAPI odpovídá na dotazy nad daty OpenStreetMap pro celé Česko: místa, trasy, statistiky i historie změn. Data se obnovují po minutách. Klíč ani registrace nejsou potřeba.</p>
+<h2 id="zacatek">První dotaz</h2><pre><code>curl -G BASE/v1/ask --data-urlencode 'q=kavárny v Plzni otevřené v 18:00'</code></pre>
+<p>Stejně to jde z prohlížeče, API povoluje volání z jiných webů:</p><pre><code>const r = await fetch('BASE/v1/near?lat=49.7475&amp;lon=13.3776&amp;tags=amenity=cafe&amp;open=now');
+const { results } = await r.json();
+for (const x of results) console.log(x.label, x.distance_m + ' m');</code></pre>
+<p>A z Pythonu:</p><pre><code>import requests
+r = requests.get("BASE/v1/route", params={"points": "49.7475,13.3776;49.4405,12.9305", "profile": "bike"}).json()
+print(r["distance_m"] / 1000, "km,", r["duration_s"] / 60, "min")</code></pre>
+<h2 id="pravidla">Společná pravidla</h2><table><tbody>
+<tr><td>Souřadnice</td><td>Parametry jsou vždy šířka, délka (WGS84). Výjimkou je adresa ve tvaru OSRM. V GeoJSON je podle normy pořadí délka, šířka.</td></tr>
+<tr><td>Parametry</td><td>V adrese, ve formuláři i jako JSON tělo metodou POST. Češtinu a zvláštní znaky kóduj jako v URL.</td></tr>
+<tr><td>Čas</td><td>UTC ve tvaru <code>2026-12-18T10:00:00Z</code>, nebo stáří <code>24h</code>. Jen <code>open</code> je místní čas bez zóny.</td></tr>
+<tr><td>Jednotky</td><td>Metry a sekundy. Statistiky mají kilometry a km².</td></tr>
+<tr><td>Limit</td><td>600 bodů za minutu na IP adresu, průběžně se doplňují. Kolik který dotaz stojí, je uvedené u něj.</td></tr>
+<tr><td>Velikost</td><td>Dotaz běží nejvýš 25 sekund a vrátí nejvýš 400 000 objektů.</td></tr>
+<tr><td>Komprese</td><td>Pošli <code>Accept-Encoding: gzip</code>, odpovědi jsou pak několikrát menší.</td></tr>
+<tr><td>Licence dat</td><td>U výsledků uveď „© přispěvatelé OpenStreetMap“, platí ODbL.</td></tr></tbody></table>
+<h2 id="filtry">Zápis filtrů tags</h2><table><thead><tr><th>Zápis</th><th>Význam</th></tr></thead><tbody><tr><td><code>amenity=cafe</code></td><td>Přesná hodnota</td></tr><tr><td><code>amenity=cafe|bar</code></td><td>Jedna z hodnot</td></tr><tr><td><code>name~pivo</code></td><td>Regulární výraz bez ohledu na velikost písmen</td></tr><tr><td><code>fee!=yes</code>, <code>name!~test</code></td><td>Opak, platí i když klíč chybí</td></tr><tr><td><code>website</code>, <code>!website</code></td><td>Klíč je, nebo není vyplněný</td></tr><tr><td><code>amenity=cafe,wheelchair=yes</code></td><td>Čárka znamená a zároveň</td></tr></tbody></table>
+<h2 id="chyby">Chyby</h2><p>Chyba má vždy tvar <code>{"error": "vysvětlení česky"}</code> a odpovídající kód.</p><table><tbody><tr><td><code>400</code></td><td>Chybný parametr nebo dotaz, text říká, kde je problém</td></tr><tr><td><code>404</code></td><td>Objekt, území nebo trasa neexistuje</td></tr><tr><td><code>413</code></td><td>Příliš velká oblast nebo výsledek, zmenši výřez</td></tr><tr><td><code>429</code></td><td>Vyčerpaný limit, počkej podle hlavičky <code>Retry-After</code></td></tr><tr><td><code>503</code></td><td>Server je vytížený, nebo se po startu ještě připravuje</td></tr><tr><td><code>504</code></td><td>Dotaz se nestihl, přidej filtr nebo zmenši oblast</td></tr></tbody></table>
+<h2 id="adresy">Všechny adresy</h2><p>U každé je příklad, který jde rovnou spustit. Strojový popis pro Postman a generátory klientů je v <a href="/openapi.json">openapi.json</a>.</p><label style="max-width:420px">Hledat v adresách<input id="find" placeholder="třeba trasa nebo stats" autocomplete="off"></label><div id="api"><p class="hint">Načítám…</p></div>
+<h2 id="ql">Overpass QL</h2><p>Dotaz se skládá z nastavení, příkazů a výstupu. Vyzkoušet ho můžeš v <a href="/?co=dotaz">záložce Dotaz</a>, kde jsou hotové příklady.</p>
+<h3>Nastavení</h3><table><tbody><tr><td><code>[out:json]</code></td><td><code>json</code>, <code>geojson</code>, <code>xml</code> nebo <code>csv(::id,name;true;",")</code>. Sloupce CSV navíc: <code>::type ::lat ::lon ::version ::timestamp ::changeset ::user ::uid</code></td></tr><tr><td><code>[timeout:25]</code></td><td>Nejvýš 25 sekund</td></tr><tr><td><code>[bbox:49.7,13.3,49.8,13.5]</code></td><td>Výřez pro všechny příkazy</td></tr><tr><td><code>[date:"2026-12-18T12:00:00Z"]</code></td><td>Stav mapy k tomuto času</td></tr><tr><td><code>[diff:"od","do"]</code></td><td>Co se mezi časy změnilo, bez posunů geometrie</td></tr><tr><td><code>[adiff:"od","do"]</code></td><td>Totéž včetně posunů geometrie</td></tr></tbody></table>
+<h3>Výběr objektů</h3><table><tbody><tr><td><code>node way rel nwr nw nr wr area</code></td><td>Typy objektů</td></tr><tr><td><code>["k"="v"] ["k"!="v"] ["k"] [!"k"]</code></td><td>Tagy</td></tr><tr><td><code>["k"~"výraz",i] [~"klíč"~"výraz"]</code></td><td>Regulární výrazy. <code>^(a|b)$</code> je stejně rychlé jako přesná hodnota</td></tr><tr><td><code>(49.7,13.3,49.8,13.5)</code></td><td>Výřez</td></tr><tr><td><code>(around:200,49.7475,13.3776)</code>, <code>(around.sada:200)</code></td><td>Okolí bodu, čáry nebo množiny</td></tr><tr><td><code>(area.a)</code>, <code>(poly:"…")</code>, <code>(pivot.a)</code></td><td>Uvnitř plochy, polygonu, objekt tvořící plochu</td></tr><tr><td><code>(123)</code>, <code>(id:1,2)</code></td><td>Podle čísla</td></tr><tr><td><code>(newer:"24h")</code>, <code>(changed:"24h")</code></td><td>Podle času poslední verze nebo záznamu změn</td></tr><tr><td><code>(user:"jméno")</code>, <code>(uid:123)</code></td><td>Podle autora poslední verze</td></tr><tr><td><code>(w) (r:"role") (bn) (bw) (br)</code></td><td>Uzly cest, členové a nadřazené objekty</td></tr><tr><td><code>(if: t["lanes"] &gt; 2)</code></td><td>Podmínka výrazem</td></tr></tbody></table>
+<h3>Rozšíření, která jinde nejsou</h3><table><tbody><tr><td><code>(reach:foot,600,49.7475,13.3776)</code></td><td>Dosažitelné do 600 sekund, způsob <code>foot</code>, <code>bike</code> nebo <code>car</code>. Bez souřadnic od předchozí množiny</td></tr><tr><td><code>(open:"2026-12-24T11:00")</code></td><td>Otevřené v místním čase</td></tr><tr><td><code>(text:"pivovar plzen")</code></td><td>Slova z názvu a obce, bez diakritiky</td></tr></tbody></table>
+<h3>Příkazy</h3><table><tbody><tr><td><code>( …; …; );</code></td><td>Sjednocení, s <code>-</code> rozdíl</td></tr><tr><td><code>&gt;; &gt;&gt;; &lt;; &lt;&lt;;</code></td><td>Členové a nadřazené objekty, dvojité i přes relace</td></tr><tr><td><code>-&gt;.a</code>, <code>.a</code>, <code>node.a.b</code></td><td>Pojmenované množiny a jejich průnik</td></tr><tr><td><code>is_in(49.7,13.4); map_to_area;</code></td><td>Plochy kolem bodu, převod na plochu</td></tr><tr><td><code>foreach { … }</code>, <code>for (výraz) { … }</code></td><td>Po jednom objektu, nebo po skupinách se stejnou hodnotou, ta je v <code>_.val</code></td></tr><tr><td><code>if (výraz) { … } else { … }</code></td><td>Podmínka</td></tr><tr><td><code>complete(100) { … }</code></td><td>Opakuje, dokud přibývají objekty</td></tr><tr><td><code>make stat n=count(nodes);</code></td><td>Nový prvek ze spočítaných hodnot</td></tr><tr><td><code>convert x ::id=id(), ::=::, !source;</code></td><td>Převede každý objekt na vlastní prvek</td></tr><tr><td><code>compare(delta:t["surface"]);</code></td><td>Jen objekty, kde se výraz mezi časy liší. Potřebuje <code>diff</code> nebo <code>adiff</code></td></tr><tr><td><code>out ids|skel|body|tags|meta geom|center|bb count qt 100;</code></td><td>Výstup</td></tr></tbody></table>
+<h3>Výrazy</h3><p>Operátory <code>+ - * / == != &lt; &gt; &lt;= &gt;= &amp;&amp; || ! ?:</code>. Funkce objektu: <code>t["k"] id() type() version() timestamp() changeset() user() uid() is_tag() keys() is_closed() count_tags() count_members() length() area() lat() lon() geom() center() hull()</code>. Funkce množiny: <code>count() u() min() max() sum() avg() set() gcat()</code>, i s předponou jako <code>a.count(ways)</code>. Pomocné: <code>number() is_number() abs() date() strlen()</code>.</p>
+<pre><code>// kolik je v obci míst podle druhu
+area["name"="Klatovy"]["admin_level"="8"]-&gt;.a;
+nwr["amenity"](area.a);
 for (t["amenity"]) { make druh jmeno=_.val, pocet=count(nwr); out; }
 
-// vlastní prvky: kopie tagů, plocha a střed
-way["leisure"="park"](49.7,13.3,49.8,13.5);
-convert park ::id=id(), ::=::, plocha=area(), ::geom=center(geom()); out geom;
+// restaurace do 10 minut chůze od nádraží, otevřené na Štědrý den v 11:00
+node["railway"="station"]["name"~"^Plzeň hlavní"];
+nwr["amenity"="restaurant"](reach:foot,600)(open:"2026-12-24T11:00");
+out center;
 
-// co se změnilo mezi dvěma okamžiky, včetně posunů geometrie
-[adiff:"2026-12-18T00:00:00Z","2026-12-19T00:00:00Z"]; way["highway"](49.7,13.3,49.8,13.5); out meta geom;
-
-// jen cesty, kterým se změnil povrch
-[diff:"48h"]; way["highway"](49.7,13.3,49.8,13.5); compare(delta:t["surface"]); out meta;
-
-// poslední verze od daného přispěvatele
-nwr(user:"jméno")(49.7,13.3,49.8,13.5); out meta;</code></pre>
-<p><code>make</code> a <code>convert</code> umí <code>count</code>, <code>u</code>, <code>min</code>, <code>max</code>, <code>sum</code>, <code>avg</code>, <code>set</code>, <code>gcat</code>, <code>geom</code>, <code>center</code>, <code>hull</code>, <code>area</code>, <code>length</code> a běžné výrazy. <code>complete</code> opakuje blok, dokud přibývají prvky. Filtr <code>user</code> a <code>uid</code> hledá autora poslední verze, uzly bez tagů autora nemají. Z Overpass QL zůstávají nepodporované <code>timeline</code>, <code>retro</code>, <code>localize</code> a <code>user_touched</code>.</p>
-<h2>Náhrada za jiné služby</h2><p>Aplikacím stačí změnit adresu serveru: Overpass <code>/api/interpreter</code>, Nominatim <code>/search</code> a <code>/reverse</code>, OSRM <code>/route/v1/driving/…</code>. Odpovědi mají stejný tvar, ale ne všechna volitelná pole.</p>
-<h2>Jak číst statistiky</h2><ul><li>Znak <code>?</code> znamená, že údaj v mapě chybí, <code>*</code> sdružuje vzácné hodnoty.</li><li>Cesta se celá počítá do území, kde leží její střed, u hranic proto může vzniknout malá odchylka.</li><li>Silnice s oddělenými směry jsou v mapě dvakrát, a tak se i měří.</li><li>Výsledky popisují mapu, ne skutečnost. Kde mappeři údaj nevyplnili, statistika ho nezná.</li></ul><h2>Na co si dát pozor</h2><ul><li>Vlastní historie a <code>[date:]</code> začínají spuštěním serveru, přesný čas je v <code>/v1/status</code>.</li><li>Trasy znají jednosměrky, závory, rychlostní limity a většinu zákazů odbočení. Neznají provoz ani aktuální uzavírky, pokud nejsou v mapě.</li><li>Otevírací doby se složitým zápisem se raději nepovažují za otevřeno.</li><li>Verze a čas změny nejsou u uzlů bez tagů, <code>out meta</code> je u nich vynechá.</li><li>Dotaz může běžet nejvýš 25 sekund a vrátit 400 000 objektů.</li></ul>
-<p>Data © přispěvatelé <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, licence ODbL. Uveď je i ve své aplikaci.</p></main>
-<script src="/assets/common.js"></script><script>for (const c of document.querySelectorAll('code')) c.innerHTML = c.innerHTML.replaceAll('ADRESA', location.origin);</script></body></html>
+// cesty, kterým se za dva dny změnil povrch
+[out:json][diff:"48h"];
+way["highway"](49.7,13.3,49.8,13.5);
+compare(delta:t["surface"]);
+out meta;</code></pre><p>Nepodporované zůstávají <code>timeline</code>, <code>retro</code>, <code>localize</code> a <code>user_touched</code>. Výřez geometrie v <code>out geom(…)</code> se přijme, ale geometrie se nekrátí.</p>
+<h2 id="ukazatele">Ukazatele statistik</h2><p>Zapisují se <code>skupina:hodnota</code>, třeba <code>surfcar:asphalt</code>. Hodnoty odpovídají tagům, <code>?</code> je neuvedeno a <code>*</code> ostatní.</p><table><thead><tr><th>Skupina</th><th>Obsah</th></tr></thead><tbody><tr><td><code>road</code></td><td>Kilometry podle <code>highway</code></td></tr><tr><td><code>surfcar surfservice surftrack surfpath surfbike</code></td><td>Kilometry podle povrchu: silnice, účelové, polní, chodníky a pěšiny, cyklostezky</td></tr><tr><td><code>speed lit smooth lanes sidewalk</code></td><td>Silnice podle rychlosti, osvětlení, hladkosti, pruhů a chodníku</td></tr><tr><td><code>tracktype bike rail water power</code></td><td>Kilometry polních cest, cyklistických opatření, kolejí, toků a vedení</td></tr><tr><td><code>land bldarea</code></td><td>Km² využití půdy a zastavěné plochy</td></tr><tr><td><code>bld levels addr</code></td><td>Počty budov, podlaží a adres</td></tr><tr><td><code>poi</code></td><td>Místa, třeba <code>poi:amenity=cafe</code></td></tr><tr><td><code>quality</code></td><td>Kolik podniků má <code>name</code>, <code>opening_hours</code>, <code>contact</code>, <code>wheelchair</code> a <code>address</code></td></tr><tr><td><code>age obj</code></td><td>Objekty podle roku poslední úpravy a podle typu</td></tr></tbody></table>
+<ul><li>Cesta se celá počítá tam, kde leží její střed.</li><li>Silnice s oddělenými směry se měří každým směrem zvlášť.</li><li>Čísla popisují mapu, ne skutečnost. Co nikdo nezakreslil, statistika nezná.</li></ul>
+<h2 id="nastroje">Použití v dalších nástrojích</h2><table><tbody><tr><td>Overpass Turbo</td><td>Nastavení, Server: <code>BASE/api/</code></td></tr><tr><td>JOSM</td><td>Stažení z Overpass API, server <code>BASE/api/</code>. Nalezené objekty pošleš do JOSM z detailu, musí mít zapnuté dálkové ovládání</td></tr><tr><td>QGIS</td><td>Přidat vektorovou vrstvu, protokol HTTP, formát GeoJSON a adresa dotazu, třeba <code>/v1/reach</code> nebo <code>/v1/stats/shapes</code></td></tr><tr><td>Čtečka RSS</td><td>Adresa z <code>/v1/feed</code>, nebo tlačítko RSS v záložce Změny</td></tr><tr><td>Leaflet a MapLibre</td><td>GeoJSON vlož přímo, trasy umí i <code>polyline</code></td></tr></tbody></table>
+<h2 id="web">Co umí web</h2><ul><li><b>Hledat:</b> adresa, otázka, souřadnice i dotaz v jednom poli. Pravé tlačítko nebo podržení prstu ukáže, co na místě je.</li><li><b>Trasa:</b> klepnutím na trasu přidáš zastávku a přetažením ji posuneš. Pořadí zastávek jde nechat seřadit.</li><li><b>Změny:</b> seznam, přehrání v čase, živé sledování a rozdíl proti minulosti.</li><li><b>Opravy:</b> místa k ověření ve výřezu nebo kolem tebe, s odkazem do editoru.</li><li><b>Sdílení:</b> tlačítko Odkaz zachová celé nastavení.</li></ul>
+<h2 id="omezeni">Na co nespoléhat</h2><ul><li>Vlastní historie, <code>[date:]</code>, <code>diff</code> a změny začínají 17. 12. 2026. Starší verze jednotlivých objektů jsou v <code>/v1/history</code>.</li><li>Trasy neznají provoz, MHD ani uzavírky, které nejsou v mapě.</li><li>Uzly bez tagů nemají verzi, čas ani autora.</li><li>U smazání a posunu geometrie není autor známý.</li><li>Server je jeden a bez záruky. Pro důležité použití si spusť <a href="https://github.com/schmic75-gasos/greenapi">vlastní</a>.</li></ul>
+</article></main><script src="/assets/common.js"></script><script src="/assets/docs.js"></script></body></html>

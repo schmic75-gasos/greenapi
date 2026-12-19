@@ -906,114 +906,6 @@ func tagDiff(a, b *Obj) map[string][2]*string {
 	}
 	return d
 }
-func (sv *Server) changes(p Params, r *http.Request) (any, error) {
-	box, err := p.box()
-	if err != nil {
-		return nil, err
-	}
-	fs, err := parseTags(p.Get("tags"))
-	if err != nil {
-		return nil, bad("%v", err)
-	}
-	for _, f := range fs {
-		if err := f.compile(sv.s.seg); err != nil {
-			return nil, err
-		}
-	}
-	lim, err := p.num("limit", 200, 1, 2000)
-	if err != nil {
-		return nil, err
-	}
-	from, to := sv.s.time-86400, int64(math.MaxInt64)
-	for k, v := range map[string]*int64{"from": &from, "to": &to} {
-		if p.Get(k) != "" {
-			t, ok := parseTime(p.Get(k))
-			if !ok {
-				return nil, bad("%s je čas, třeba 2026-12-18T10:00:00Z nebo 24h", k)
-			}
-			*v = t
-		}
-	}
-	typ, who := p.Get("type"), p.Get("user")
-	full := p.Get("geometry") == "true"
-	type item struct {
-		Time   string                `json:"time"`
-		Action string                `json:"action"`
-		Type   string                `json:"type"`
-		ID     int64                 `json:"id"`
-		Lat    float64               `json:"lat"`
-		Lon    float64               `json:"lon"`
-		Tags   map[string][2]*string `json:"tags_changed,omitempty"`
-		Name   string                `json:"name,omitempty"`
-		Kind   string                `json:"kind,omitempty"`
-		Old    json.RawMessage       `json:"old,omitempty"`
-		New    json.RawMessage       `json:"new,omitempty"`
-		CS     int64                 `json:"changeset,omitempty"`
-		User   string                `json:"user,omitempty"`
-	}
-	out, more := []item{}, false
-	dl := time.Now().Add(10 * time.Second)
-	n := 0
-	var e2 error
-	sv.s.hist.each(sv.s.hist.after(from), func(e HEntry) bool {
-		if e.Act == 255 {
-			return e.Time <= to
-		}
-		if n++; n&1023 == 0 && time.Now().After(dl) {
-			e2 = errTimeout
-			return false
-		}
-		t := typeName[e.Key>>62]
-		if e.Time > to {
-			return false
-		}
-		if box != nil && !box.hit(e.Box) || typ != "" && typ != t {
-			return true
-		}
-		a, b, err := sv.s.hist.load(e)
-		if err != nil {
-			e2 = err
-			return false
-		}
-		c := b
-		if c == nil {
-			c = a
-		}
-		if len(c.Tags) == 0 && (a == nil || len(a.Tags) == 0) && p.Get("untagged") != "true" {
-			return true
-		}
-		if len(fs) > 0 && !(matchAll(fs, c) || a != nil && matchAll(fs, a)) {
-			return true
-		}
-		if who != "" && (e.Act > 2 || sv.s.user(c.CS) != who) {
-			return true
-		}
-		if len(out) >= int(lim) {
-			more = true
-			return false
-		}
-		q := c.Box.center()
-		x := item{Time: iso(e.Time), Action: actName[e.Act], Type: t, ID: c.ID, Lat: float64(q.Lat) / 1e7, Lon: float64(q.Lon) / 1e7, Tags: tagDiff(a, b), Name: c.Get("name"), CS: c.CS}
-		if e.Act < 3 { // u smazání a posunu je v datech jen autor předchozí verze
-			x.User = sv.s.user(c.CS)
-		}
-		for _, k := range kindKeys {
-			if v := c.Get(k); v != "" {
-				x.Kind = k + "=" + v
-				break
-			}
-		}
-		if full {
-			x.Old, x.New = objOut(a), objOut(b)
-		}
-		out = append(out, x)
-		return true
-	})
-	if e2 != nil {
-		return nil, e2
-	}
-	return map[string]any{"changes": out, "more": more, "available_from": iso(sv.s.seg0()), "attribution": attribution}, nil
-}
 
 // history spojí vlastní záznam s kompletní historií z OSM API.
 func (sv *Server) history(p Params, r *http.Request) (any, error) {
@@ -1128,6 +1020,10 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/object/{type}/{id}", sv.api(1, true, true, sv.object))
 	m.HandleFunc("/v1/history/{type}/{id}", sv.api(3, false, false, sv.history))
 	m.HandleFunc("/v1/changes", sv.api(2, true, true, sv.changes))
+	m.HandleFunc("/v1/changes/points", sv.api(3, true, true, sv.changePoints))
+	m.HandleFunc("/v1/feed", sv.api(2, true, true, sv.feed))
+	m.HandleFunc("/v1/qa", sv.api(4, true, true, sv.qa))
+	m.HandleFunc("/openapi.json", sv.api(1, true, false, openAPI))
 	m.HandleFunc("/v1/status", sv.api(.2, false, true, sv.status))
 	m.HandleFunc("/v1/stats", sv.api(1, true, true, sv.statsArea))
 	m.HandleFunc("/v1/stats/areas", sv.api(.4, true, true, sv.statsAreas))
@@ -1163,6 +1059,9 @@ func (sv *Server) mux() http.Handler {
 			return
 		}
 		c := cached{typ: "text/css; charset=utf-8"}
+		if strings.HasSuffix(r.PathValue("f"), ".json") {
+			c.typ = "application/json; charset=utf-8"
+		}
 		if strings.HasSuffix(r.PathValue("f"), ".js") {
 			c.typ = "text/javascript; charset=utf-8"
 		}

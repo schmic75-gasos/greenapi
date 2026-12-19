@@ -16,6 +16,8 @@ curl https://green.zdvac.cz/api/interpreter --data-urlencode \
   'data=[out:geojson];nwr["amenity"="cafe"](reach:foot,600,50.0875,14.4213);out;'
 ```
 
+Web k tomu umí přehrát změny v čase, sledovat je živě, porovnat mapu s minulostí, najít místa k opravě s odkazem do editoru a plánovat trasu se zastávkami.
+
 ## Čím se liší
 
 - **Data jsou uložená jednou.** Dotazy, adresy i trasy čtou stejný soubor, takže jdou spojit v jednom dotazu.
@@ -36,7 +38,9 @@ Podrobně v [docs/architektura.md](docs/architektura.md).
 | `/v1/route`, `/v1/matrix`, `/v1/reach`, `/v1/along` | Trasy autem, na kole a pěšky, matice, dosah, místa podél trasy |
 | `/v1/stats`, `/v1/stats/rank`, `/v1/stats/trend` | Statistiky krajů, okresů, obcí i jejich částí: km a povrchy cest, krajina, budovy, kvalita dat, vývoj |
 | `/v1/tags`, `/api/4/…` | České taginfo: klíče, hodnoty, kombinace, co přibývá, možné překlepy |
-| `/v1/changes`, `/v1/history`, `/v1/object?at=` | Změny v oblasti, verze objektu, stav k času |
+| `/v1/changes`, `/v1/feed`, `/v1/history`, `/v1/object?at=` | Změny v oblasti, odběr RSS, verze objektu, stav k času |
+| `/v1/qa` | Místa k ověření: chybějící údaje, překlepy, nenapojené a křížící se cesty, dvojitá místa |
+| `/openapi.json` | Strojový popis API |
 | `/search`, `/reverse`, `/route/v1/…` | Základní tvar odpovědí Nominatimu a OSRM |
 
 ## Naměřeno
@@ -95,7 +99,9 @@ Jiná oblast se naimportuje ručně, zdroj musí mít minutové změny:
 ./greenapi serve data
 ```
 
-Nastavení přes proměnné: `ADDR` (`:8080`), `RATE_PER_MIN` (limit na IP, `0` vypne), `COMPACT_AT` (kdy slučovat změny), `FOLLOW` (`0` vypne aktualizace).
+Nastavení přes proměnné: `ADDR` (`:8080`), `RATE_PER_MIN` (limit na IP, `0` vypne), `COMPACT_AT` (kdy slučovat změny), `FOLLOW` (`0` vypne aktualizace), `PUBLIC_URL` (adresa v RSS a OpenAPI).
+
+Dokumentace i OpenAPI vznikají z jediného souboru `web/api.json`. Test hlídá, že popisuje všechny adresy serveru.
 
 ## Vývoj
 
