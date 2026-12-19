@@ -934,7 +934,7 @@ func (sv *Server) changes(p Params, r *http.Request) (any, error) {
 			*v = t
 		}
 	}
-	typ := p.Get("type")
+	typ, who := p.Get("type"), p.Get("user")
 	full := p.Get("geometry") == "true"
 	type item struct {
 		Time   string                `json:"time"`
@@ -985,12 +985,18 @@ func (sv *Server) changes(p Params, r *http.Request) (any, error) {
 		if len(fs) > 0 && !(matchAll(fs, c) || a != nil && matchAll(fs, a)) {
 			return true
 		}
+		if who != "" && (e.Act > 2 || sv.s.user(c.CS) != who) {
+			return true
+		}
 		if len(out) >= int(lim) {
 			more = true
 			return false
 		}
 		q := c.Box.center()
-		x := item{Time: iso(e.Time), Action: actName[e.Act], Type: t, ID: c.ID, Lat: float64(q.Lat) / 1e7, Lon: float64(q.Lon) / 1e7, Tags: tagDiff(a, b), Name: c.Get("name"), CS: c.CS, User: sv.s.contrib.user(c.CS)}
+		x := item{Time: iso(e.Time), Action: actName[e.Act], Type: t, ID: c.ID, Lat: float64(q.Lat) / 1e7, Lon: float64(q.Lon) / 1e7, Tags: tagDiff(a, b), Name: c.Get("name"), CS: c.CS}
+		if e.Act < 3 { // u smazání a posunu je v datech jen autor předchozí verze
+			x.User = sv.s.user(c.CS)
+		}
 		for _, k := range kindKeys {
 			if v := c.Get(k); v != "" {
 				x.Kind = k + "=" + v
@@ -1009,7 +1015,7 @@ func (sv *Server) changes(p Params, r *http.Request) (any, error) {
 	return map[string]any{"changes": out, "more": more, "available_from": iso(sv.s.seg0()), "attribution": attribution}, nil
 }
 
-// history spojí vlastní záznam s kompletní historií z OSM API. Jména přispěvatelů se nepředávají.
+// history spojí vlastní záznam s kompletní historií z OSM API.
 func (sv *Server) history(p Params, r *http.Request) (any, error) {
 	t, id, err := pathObj(r)
 	if err != nil {
@@ -1056,10 +1062,7 @@ func (sv *Server) history(p Params, r *http.Request) (any, error) {
 		out["versions_error"] = "kompletní historie z openstreetmap.org teď není dostupná"
 		return out, nil
 	}
-	for _, e := range doc.Elements {
-		delete(e, "user")
-		delete(e, "uid")
-	}
+
 	n := 0
 	sv.up.Range(func(any, any) bool { n++; return true })
 	if n > 2000 {
@@ -1090,7 +1093,7 @@ func (sv *Server) status(p Params, r *http.Request) (any, error) {
 		}
 	}
 	return map[string]any{"data_time": iso(s.time), "lag_s": time.Now().Unix() - s.time, "sequence": s.seq, "objects": s.seg.Meta.Objects, "nodes": s.seg.nodes.n, "live_changes": len(s.delta), "history_from": iso(s.seg0()), "history_entries": s.hist.n,
-		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
+		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "authors": s.users.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
 }
 
 var reAsset = regexp.MustCompile(`"/assets/([a-z.]+)"`)
@@ -1204,6 +1207,7 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	if follow {
 		go s.follow(compactAt)
 	}
+	go s.keepUsers()
 	go func() {
 		for range time.Tick(10 * time.Minute) {
 			sv.limits.Range(func(k, v any) bool {

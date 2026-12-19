@@ -35,6 +35,9 @@ type Query struct {
 	p        int
 	examined int
 	cur      *Obj
+	vals     map[string]string // hodnota skupiny ve for
+	made     int64
+	diff     *diffRun
 }
 type Writer interface {
 	Obj(o *Obj, mode OutMode, q *Query)
@@ -222,7 +225,7 @@ func (q *Query) time() int64 {
 
 // runQL vyhodnotí celý dotaz. Volající drží s.mu.RLock.
 func (s *Store) runQL(src string, limit time.Duration, maxObj int, open func(q *Query) (Writer, error)) (q *Query, err error) {
-	q = &Query{s: s, nc: s.seg.nodes.cursor(), sets: map[string]Set{"_": {}}, deadline: time.Now().Add(limit), maxObj: maxObj, format: "json", src: src, csvHead: true, csvSep: "\t"}
+	q = &Query{s: s, nc: s.seg.nodes.cursor(), sets: map[string]Set{"_": {}}, vals: map[string]string{}, deadline: time.Now().Add(limit), maxObj: maxObj, format: "json", src: src, csvHead: true, csvSep: "\t"}
 	defer func() {
 		if r := recover(); r != nil {
 			switch e := r.(type) {
@@ -283,6 +286,23 @@ func (s *Store) runQL(src string, limit time.Duration, maxObj int, open func(q *
 			if q.past, err = s.past(q.pastTime); err != nil {
 				return q, err
 			}
+		case "diff", "adiff":
+			q.need(":")
+			q.diff = &diffRun{aug: k == "adiff"}
+			from, to := q.time(), s.time
+			if q.try(",") {
+				to = q.time()
+			}
+			if from >= to {
+				q.fail("první čas musí být dřívější než druhý")
+			}
+			for i, t := range []int64{from, to} {
+				if t >= s.time {
+					q.diff.past[i] = map[uint64]*Obj{}
+				} else if q.diff.past[i], err = s.past(t); err != nil {
+					return q, err
+				}
+			}
 		default:
 			q.fail("nastavení „%s“ neznám", k)
 		}
@@ -297,9 +317,27 @@ func (s *Store) runQL(src string, limit time.Duration, maxObj int, open func(q *
 	if q.out, err = open(q); err != nil {
 		return q, err
 	}
-	for q.ws(); q.p < len(q.src); q.ws() {
-		q.statement()
+	body := func() {
+		for q.ws(); q.p < len(q.src); q.ws() {
+			q.statement()
+		}
 	}
+	if q.diff == nil {
+		body()
+		return q, nil
+	}
+	var put func([]byte)
+	switch w := q.out.(type) {
+	case *jsonWriter:
+		put = func(b []byte) { w.sep(); w.w.Write(b) }
+	case *geoWriter:
+		put = func(b []byte) { w.sep(); w.w.Write(b) }
+	case *xmlWriter:
+		put = func(b []byte) { w.w.Write(b) }
+	default:
+		q.fail("diff a adiff umí výstup json, geojson a xml")
+	}
+	q.runDiff(body, func(a string, old, now []byte) { put(diffText(q.format, a, old, now)) })
 	return q, nil
 }
 func (q *Query) check() {
@@ -348,6 +386,12 @@ func (q *Query) expr() (Set, string) {
 		case "map_to_area":
 			q.word()
 			return q.toArea(n)
+		case "convert":
+			q.word()
+			return q.convert(n)
+		case "compare":
+			q.word()
+			return q.compare(n)
 		}
 		return q.sets[n], q.into()
 	}
@@ -361,6 +405,18 @@ func (q *Query) expr() (Set, string) {
 		return q.isIn("_")
 	case "map_to_area":
 		return q.toArea("_")
+	case "make":
+		return q.make()
+	case "convert":
+		return q.convert("_")
+	case "compare":
+		return q.compare(q.name())
+	case "for":
+		q.loopFor()
+		return nil, ""
+	case "complete":
+		q.complete()
+		return nil, ""
 	case "foreach":
 		in := q.name()
 		name := q.into()
@@ -561,6 +617,9 @@ func (q *Query) up(in Set, deep bool) Set {
 	}
 	for _, o := range in {
 		q.check()
+		if o.T > REL {
+			continue
+		}
 		if o.T == NODE {
 			q.s.parentWays(o.ID, o.Pt, add)
 		}
@@ -665,6 +724,7 @@ func (q *Query) query(w string) (Set, string) {
 	var tests []func(*Obj) bool
 	var regs [][]region
 	var texts []string
+	var quick []func([]byte) bool
 	hasIDs := false
 	for {
 		if q.try("[") {
@@ -765,6 +825,7 @@ func (q *Query) query(w string) (Set, string) {
 			q.need(":")
 			t := q.time()
 			tests = append(tests, func(o *Obj) bool { return o.TS > t })
+			quick = append(quick, func(b []byte) bool { ts, _ := rawMeta(b); return ts > t })
 		case "changed":
 			a, b := int64(0), int64(math.MaxInt64)
 			if q.try(":") {
@@ -807,7 +868,24 @@ func (q *Query) query(w string) (Set, string) {
 		case "reach":
 			regs = append(regs, q.reach())
 		case "user", "uid":
-			q.fail("data neobsahují jména uživatelů")
+			q.need(":")
+			names, uids := map[string]bool{}, map[int64]bool{}
+			for {
+				if k == "uid" {
+					uids[q.int()] = true
+				} else {
+					names[q.str()] = true
+				}
+				if !q.try(",") {
+					break
+				}
+			}
+			cs := q.s.changesets(names, uids)
+			if cs == nil {
+				q.fail("jména autorů se ještě připravují, zkus to za pár minut")
+			}
+			tests = append(tests, func(o *Obj) bool { return cs[o.CS] })
+			quick = append(quick, func(b []byte) bool { _, c := rawMeta(b); return cs[c] })
 		default:
 			q.fail("filtr „(%s…)“ neznám", k)
 		}
@@ -851,6 +929,17 @@ func (q *Query) query(w string) (Set, string) {
 			}
 		}
 		return true
+	}
+	var raw func([]byte) bool
+	if len(quick) > 0 {
+		raw = func(b []byte) bool {
+			for _, f := range quick {
+				if !f(b) {
+					return false
+				}
+			}
+			return true
+		}
 	}
 	var terms []uint64
 	for _, t := range texts {
@@ -907,6 +996,9 @@ func (q *Query) query(w string) (Set, string) {
 				sc.Types |= 2
 			}
 			sc.Terms = terms
+			if !bare {
+				sc.Raw = raw
+			}
 			q.err(q.s.Scan(sc, func(h *Hit) bool {
 				o := h.Obj()
 				if bare && o.T == WAY { // netagované uzly se čtou z geometrie cest
@@ -930,11 +1022,11 @@ func (q *Query) query(w string) (Set, string) {
 			q.examined += sc.Examined
 		}
 	default:
-		if len(terms) == 0 && !slices.ContainsFunc(fs, func(f *Filter) bool { return !f.negative() && f.KeyRe == nil }) {
+		if len(terms) == 0 && raw == nil && !slices.ContainsFunc(fs, func(f *Filter) bool { return !f.negative() && f.KeyRe == nil }) {
 			q.fail("dotaz nemá žádné omezení, přidej tag nebo oblast")
 		}
 		sc := q.scan(types, nil, fs)
-		sc.Terms = terms
+		sc.Terms, sc.Raw = terms, raw
 		q.err(q.s.Scan(sc, func(h *Hit) bool { return add(h.Obj(), false) }))
 		q.examined += sc.Examined
 	}

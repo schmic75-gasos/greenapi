@@ -32,7 +32,8 @@ func toStr(v any) string {
 	if f, ok := v.(float64); ok {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
-	return v.(string)
+	s, _ := v.(string)
+	return s
 }
 func b2f(b bool) any {
 	if b {
@@ -188,7 +189,13 @@ func (q *Query) unary() any {
 	if q.try(".") {
 		set, w = w, q.word()
 	}
+	if w == "val" {
+		return q.vals[set]
+	}
 	q.need("(")
+	if v, ok := q.aggregate(set, w); ok {
+		return v
+	}
 	if w == "count" {
 		k := q.word()
 		q.need(")")
@@ -239,8 +246,42 @@ func (q *Query) unary() any {
 	switch w {
 	case "id":
 		return float64(o.ID)
+	case "user":
+		n, _ := authorOf(o.CS)
+		return n
+	case "uid":
+		if _, id := authorOf(o.CS); id > 0 {
+			return float64(id)
+		}
+		return ""
+	case "keys":
+		var l []string
+		for _, t := range o.Tags {
+			l = append(l, t.K)
+		}
+		return strings.Join(l, ";")
+	case "geom":
+		return geomVal(q.geom(o))
+	case "center", "hull":
+		g, ok := arg(0).(geomVal)
+		if !ok {
+			g = geomVal(q.geom(o))
+		}
+		if w == "hull" {
+			return hull(g)
+		}
+		b := emptyBox()
+		for _, l := range g {
+			for _, p := range l {
+				b.add(p)
+			}
+		}
+		if b.empty() {
+			return geomVal{}
+		}
+		return geomVal{{b.center()}}
 	case "type":
-		return typeName[o.T]
+		return o.kind()
 	case "version":
 		return float64(o.Ver)
 	case "timestamp":

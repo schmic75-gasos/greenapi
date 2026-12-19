@@ -39,11 +39,27 @@ type Obj struct {
 	Pts  []Pt
 	Mem  []Member
 	Box  Box
-	dead bool // jen v živé vrstvě: nahrazená verze
+	D    *Derived // jen u prvků vytvořených příkazy make a convert
+	dead bool     // jen v živé vrstvě: nahrazená verze
 }
 
 func okey(t uint8, id int64) uint64 { return uint64(t)<<62 | uint64(id)<<26 }
-func (o *Obj) Key() uint64          { return okey(o.T, o.ID) }
+func (o *Obj) Key() uint64 {
+	if o.T > REL {
+		return okey(AREA, o.ID&(1<<36-1)) | 32
+	}
+	return okey(o.T, o.ID)
+}
+func (o *Obj) kind() string {
+	if o.T > REL {
+		return o.D.Kind
+	}
+	return typeName[o.T]
+}
+
+// authorOf dohledá jméno a číslo autora podle sady změn. Nastavuje se po otevření dat.
+var authorOf = func(cs int64) (string, int64) { return "", 0 }
+
 func (o *Obj) Get(k string) string {
 	for i := range o.Tags {
 		if o.Tags[i].K == k {

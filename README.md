@@ -69,7 +69,7 @@ Import 15,7 milionu objektů a 99,5 milionu uzlů trval 5 min 38 s, data zabíra
 ## Co neumí
 
 - Jen Česko. Segment pojme 67 milionů objektů, na planetu to nestačí.
-- Z Overpass QL chybí `make`, `convert`, `for`, `complete`, `compare`, `adiff` a filtry podle přispěvatele.
+- Z Overpass QL chybí `timeline`, `retro`, `localize` a `user_touched`.
 - Hromadné výpadky zdroje dat zdrží aktualizace. Hlavní jsou minutové změny OSM France, při zpoždění přes 3 minuty se použije planet.openstreetmap.org oříznutý na Česko.
 - Trasy neznají provoz, MHD ani zákazy odbočení vedené přes cestu místo uzlu.
 - `[date:]` a `/v1/changes` sahají jen ke spuštění serveru. Starší verze jednotlivých objektů se berou z OSM API.

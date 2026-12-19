@@ -80,6 +80,9 @@ func jbox(b []byte, x Box) []byte {
 }
 
 func objJSON(b []byte, o *Obj, m OutMode, member func(Member) *Obj) []byte {
+	if o.T > REL {
+		return derivedJSON(b, o, m)
+	}
 	b = append(b, `{"type":"`...)
 	b = append(b, typeName[o.T]...)
 	b = append(b, `","id":`...)
@@ -91,6 +94,12 @@ func objJSON(b []byte, o *Obj, m OutMode, member func(Member) *Obj) []byte {
 		b = strconv.AppendInt(b, int64(o.Ver), 10)
 		b = append(b, `,"changeset":`...)
 		b = strconv.AppendInt(b, o.CS, 10)
+		if n, id := authorOf(o.CS); n != "" {
+			b = jstr(append(b, `,"user":`...), n)
+			if id > 0 {
+				b = strconv.AppendInt(append(b, `,"uid":`...), id, 10)
+			}
+		}
 	}
 	if o.T == NODE && (m.Full || m.Geom || m.Center || m.BB) {
 		b = append(b, `,"lat":`...)
@@ -287,6 +296,9 @@ func geoJSON(b []byte, o *Obj, member func(Member) *Obj) []byte {
 	return append(b, "]}"...)
 }
 func feature(b []byte, o *Obj, meta bool, member func(Member) *Obj) []byte {
+	if o.T > REL {
+		return derivedFeature(b, o)
+	}
 	b = append(b, `{"type":"Feature","id":"`...)
 	b = append(b, typeName[o.T]+"/"+itoa(o.ID)...)
 	b = append(b, `","geometry":`...)
@@ -294,7 +306,11 @@ func feature(b []byte, o *Obj, meta bool, member func(Member) *Obj) []byte {
 	b = append(b, `,"properties":`...)
 	b = jtags(b, o.Tags)
 	if meta {
-		b = append(b, `,"meta":{"version":`+itoa(int64(o.Ver))+`,"timestamp":"`+iso(o.TS)+`","changeset":`+itoa(o.CS)+`}`...)
+		b = append(b, `,"meta":{"version":`+itoa(int64(o.Ver))+`,"timestamp":"`+iso(o.TS)+`","changeset":`+itoa(o.CS)...)
+		if n, _ := authorOf(o.CS); n != "" {
+			b = jstr(append(b, `,"user":`...), n)
+		}
+		b = append(b, '}')
 	}
 	return append(b, '}')
 }
@@ -328,7 +344,8 @@ func (c *csvWriter) Obj(o *Obj, m OutMode, q *Query) {
 		case "::id":
 			v = itoa(o.ID)
 		case "::type":
-			v = typeName[o.T]
+			v = o.kind()
+
 		case "::lat":
 			v = string(jco(nil, p.Lat))
 		case "::lon":
@@ -339,6 +356,12 @@ func (c *csvWriter) Obj(o *Obj, m OutMode, q *Query) {
 			v = iso(o.TS)
 		case "::changeset":
 			v = itoa(o.CS)
+		case "::user":
+			v, _ = authorOf(o.CS)
+		case "::uid":
+			if _, id := authorOf(o.CS); id > 0 {
+				v = itoa(id)
+			}
 		default:
 			v = o.Get(k)
 		}
@@ -363,10 +386,13 @@ func esc(s string) string {
 	return b.String()
 }
 func (x *xmlWriter) Obj(o *Obj, m OutMode, q *Query) {
-	w, n := x.w, typeName[o.T]
+	w, n := x.w, o.kind()
 	w.WriteString("  <" + n + ` id="` + itoa(o.ID) + `"`)
 	if m.Meta && o.Ver > 0 {
 		w.WriteString(` version="` + itoa(int64(o.Ver)) + `" timestamp="` + iso(o.TS) + `" changeset="` + itoa(o.CS) + `"`)
+		if n, id := authorOf(o.CS); n != "" {
+			w.WriteString(` user="` + esc(n) + `" uid="` + itoa(id) + `"`)
+		}
 	}
 	if o.T == NODE {
 		w.WriteString(` lat="` + string(jco(nil, o.Pt.Lat)) + `" lon="` + string(jco(nil, o.Pt.Lon)) + `"`)

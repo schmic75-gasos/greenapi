@@ -10,11 +10,35 @@ async function api(path, params = {}) {
   const r = await fetch(path + (q.size ? '?' + q : '')); let j;
   try { j = await r.json(); } catch { throw Error('Server neodpověděl správně.'); }
   if (!r.ok) throw Error(j.error || 'Server neodpověděl správně.');
+  api.last = location.origin + path + (q.size ? '?' + q : '');
   if (j && typeof j === 'object') Object.defineProperty(j, 'ms', { value: Math.round(performance.now() - t) });
   return j;
 }
 const save = (name, text, type = 'text/csv;charset=utf-8') => { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 const csv = rows => '\ufeff' + rows.map(r => r.map(v => /[";\n]/.test(v = String(v ?? '')) ? '"' + v.replaceAll('"', '""') + '"' : v).join(';')).join('\n');
+const xesc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+/* Export prvků GeoJSON do běžných formátů */
+const coordsOf = g => !g ? [] : g.type === 'Point' ? [[g.coordinates]] : g.type === 'LineString' ? [g.coordinates] : g.type === 'Polygon' || g.type === 'MultiLineString' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : [];
+const midOf = g => { const p = coordsOf(g).flat(); if (!p.length) return ['', '']; const a = p.map(x => x[1]), o = p.map(x => x[0]), m = l => { let lo = Infinity, hi = -Infinity; for (const v of l) { if (v < lo) lo = v; if (v > hi) hi = v; } return (lo + hi) / 2; }; return [m(a).toFixed(7), m(o).toFixed(7)]; };
+const nameOf = f => f.properties?.name || f.properties?.label || f.id || 'místo';
+const EXPORT = {
+  geojson: ['GeoJSON', f => [JSON.stringify({ type: 'FeatureCollection', attribution: '© přispěvatelé OpenStreetMap, ODbL 1.0', features: f }), 'application/geo+json']],
+  csv: ['CSV (Excel)', f => { const ks = [...new Set(f.flatMap(x => Object.keys(x.properties || {})))]; return [csv([['id', 'lat', 'lon', ...ks], ...f.map(x => [x.id, ...midOf(x.geometry), ...ks.map(k => typeof x.properties[k] === 'object' && x.properties[k] ? JSON.stringify(x.properties[k]) : x.properties[k])])]), 'text/csv;charset=utf-8']; }],
+  gpx: ['GPX (navigace)', f => [`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GreenAPI" xmlns="http://www.topografix.com/GPX/1/1">${f.filter(x => x.geometry?.type === 'Point').map(x => `<wpt lat="${x.geometry.coordinates[1]}" lon="${x.geometry.coordinates[0]}"><name>${xesc(nameOf(x))}</name></wpt>`).join('')}${f.filter(x => x.geometry && x.geometry.type !== 'Point').map(x => `<trk><name>${xesc(nameOf(x))}</name>${coordsOf(x.geometry).map(l => `<trkseg>${l.map(([o, a]) => `<trkpt lat="${a}" lon="${o}"/>`).join('')}</trkseg>`).join('')}</trk>`).join('')}</gpx>`, 'application/gpx+xml']],
+  kml: ['KML (Google Earth)', f => { const c = l => l.map(p => p.slice(0, 2).join(',')).join(' '), poly = r => `<Polygon><outerBoundaryIs><LinearRing><coordinates>${c(r[0])}</coordinates></LinearRing></outerBoundaryIs>${r.slice(1).map(h => `<innerBoundaryIs><LinearRing><coordinates>${c(h)}</coordinates></LinearRing></innerBoundaryIs>`).join('')}</Polygon>`, geo = g => !g ? '' : g.type === 'Point' ? `<Point><coordinates>${c([g.coordinates])}</coordinates></Point>` : g.type === 'LineString' ? `<LineString><coordinates>${c(g.coordinates)}</coordinates></LineString>` : g.type === 'Polygon' ? poly(g.coordinates) : `<MultiGeometry>${g.type === 'MultiPolygon' ? g.coordinates.map(poly).join('') : g.coordinates.map(l => `<LineString><coordinates>${c(l)}</coordinates></LineString>`).join('')}</MultiGeometry>`; return [`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${f.map(x => `<Placemark><name>${xesc(nameOf(x))}</name><ExtendedData>${Object.entries(x.properties || {}).map(([k, v]) => `<Data name="${xesc(k)}"><value>${xesc(typeof v === 'object' ? JSON.stringify(v) : v)}</value></Data>`).join('')}</ExtendedData>${geo(x.geometry)}</Placemark>`).join('')}</Document></kml>`, 'application/vnd.google-earth.kml+xml']; }],
+};
+function exportMenu(get, label = 'Exportovat…') { // get() vrátí {name, features}
+  const s = el('select', { class: 'exp', 'aria-label': 'Exportovat výsledek' }, el('option', { value: '' }, label), ...Object.entries(EXPORT).map(([k, [n]]) => el('option', { value: k }, n)));
+  s.onchange = () => { const k = s.value; s.value = ''; const r = k && get(); if (r) save(`${r.name}.${k}`, ...EXPORT[k][1](r.features)); }; return s;
+}
+async function copy(btn, text) { const t = btn.textContent; try { await navigator.clipboard.writeText(text); btn.textContent = 'Zkopírováno'; } catch { prompt('Zkopíruj ručně:', text); } setTimeout(() => { btn.textContent = t; }, 2000); }
+/* Obrázek grafu: kreslí se znovu na plátno, aby měl vždy světlé pozadí a uvedený zdroj */
+function barsPng(title, rows, series) {
+  const W = 1000, rh = series ? 44 : 34, H = 110 + rows.length * rh + 50, c = el('canvas', { width: W * 2, height: H * 2 }), g = c.getContext('2d'), col = ['#257de0', '#f47230']; g.scale(2, 2); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#191919'; g.font = '600 26px sans-serif'; g.fillText(title, 30, 46, W - 60); g.font = '15px sans-serif';
+  if (series) series.forEach((s, i) => { g.fillStyle = col[i]; g.fillRect(30 + i * 320, 64, 14, 14); g.fillStyle = '#191919'; g.fillText(s, 50 + i * 320, 77, 290); });
+  const max = Math.max(...rows.flatMap(r => [r.a || 0, r.b || 0]), 1e-9); rows.forEach((r, i) => { const y = 96 + i * rh, h = series ? 15 : 20; g.fillStyle = '#191919'; g.textAlign = 'right'; g.fillText(r.name, 310, y + 16, 280); g.textAlign = 'left'; g.fillStyle = r.none ? '#c9cdcf' : col[0]; g.fillRect(324, y, 500 * (r.a || 0) / max, h); if (series) { g.fillStyle = col[1]; g.fillRect(324, y + h + 2, 500 * (r.b || 0) / max, h); } g.fillStyle = '#191919'; g.fillText(r.va + (r.sub ? `  (${r.sub})` : ''), 334 + 500 * Math.max(r.a || 0, r.b || 0) / max, y + 16, 160); });
+  g.fillStyle = '#5f6366'; g.font = '13px sans-serif'; g.fillText(`© přispěvatelé OpenStreetMap, green.zdvac.cz, ${new Date().toLocaleDateString('cs')}`, 30, H - 18); c.toBlob(b => save(title + '.png', b, 'image/png'));
+}
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('green-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('green-' + k, JSON.stringify(v)); } catch { /* soukromý režim */ } } };
 
 /* Záhlaví a motiv */

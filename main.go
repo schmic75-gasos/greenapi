@@ -56,6 +56,9 @@ func main() {
 		t0 := time.Now()
 		k, err := s.catchUp(n)
 		fmt.Println(k, "dávek za", time.Since(t0), err, "delta", len(s.delta), "uzly", len(s.nloc), "čas", iso(s.time))
+	case "users":
+		seq, _ := strconv.ParseInt(os.Args[4], 10, 64)
+		importUsers(os.Args[2], os.Args[3], seq)
 	case "clipcheck": // ořez celosvětových dávek musí dát stejné objekty jako oficiální výřez
 		s, err := openStore(os.Args[2])
 		must(err)

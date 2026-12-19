@@ -41,7 +41,9 @@ type Store struct {
 	trend   []Trend
 	trendMu sync.RWMutex
 	contrib *Contrib
-	upd     atomic.Pointer[Update]
+	users   atomic.Pointer[Users]
+
+	upd atomic.Pointer[Update]
 
 	regionTry time.Time
 	seg0seq   int64 // dávka, ve které byl program spuštěn
@@ -87,6 +89,7 @@ func openStore(data string) (*Store, error) {
 	if s.contrib, err = openContrib(data); err != nil {
 		return nil, err
 	}
+	authorOf = func(cs int64) (string, int64) { n := s.user(cs); return n, s.uid(n) }
 	s.seg0seq = s.seq
 
 	s.loadAdmins()
@@ -327,7 +330,8 @@ type Scan struct {
 	Types    uint8 // bitová maska
 	Box      *Box
 	Filters  []*Filter
-	Terms    []uint64 // další povinné výrazy (hledání textu)
+	Terms    []uint64          // další povinné výrazy (hledání textu)
+	Raw      func([]byte) bool // rychlé vyřazení nad bajty, bez rozbalení
 	Past     map[uint64]*Obj
 	Deadline time.Time
 	Examined int
@@ -406,7 +410,7 @@ func (s *Store) Scan(q *Scan, fn func(*Hit) bool) error {
 			return true
 		}
 		raw := rd.at(ord)
-		if q.Types>>raw[0]&1 == 0 {
+		if q.Types>>raw[0]&1 == 0 || q.Raw != nil && !q.Raw(raw) {
 			return true
 		}
 		d := dec{b: raw}

@@ -605,11 +605,11 @@ func (s *Store) keepStats() {
 
 // ---- Přispěvatelé: denní součty podle veřejných jmen v OSM
 type Contrib struct {
-	mu   sync.RWMutex
-	f    *os.File
-	seq  int64
-	days map[string]map[string][3]int32 // den, jméno, [vzniklo, upraveno, smazáno]
-	cs   map[int64]string
+	mu         sync.RWMutex
+	f          *os.File
+	seq, first int64
+	days       map[string]map[string][3]int32 // den, jméno, [vzniklo, upraveno, smazáno]
+	cs         map[int64]string
 }
 type contribLine struct {
 	Seq int64               `json:"s"`
@@ -645,6 +645,10 @@ func (c *Contrib) add(x contribLine) {
 		return
 	}
 	c.seq = x.Seq
+	if c.first == 0 {
+		c.first = x.Seq
+	}
+
 	d := c.days[x.Day]
 	if d == nil {
 		d = map[string][3]int32{}

@@ -51,14 +51,15 @@ func packed(b []byte, signed bool) []int64 {
 	return out
 }
 
-func readPBF(path string, fn func([]*Obj) error) (err error) {
+func readPBF(path string, fn func([]*Obj) error) error { return readBlocks(path, pbfBlock, fn) }
+func readBlocks[T any](path string, parse func([]byte) (T, error), fn func(T) error) (err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	type res struct {
-		o   []*Obj
+		o   T
 		err error
 	}
 	queue, stop := make(chan chan res, runtime.GOMAXPROCS(0)+2), make(chan struct{})
@@ -103,7 +104,7 @@ func readPBF(path string, fn func([]*Obj) error) (err error) {
 			case <-stop:
 				return
 			}
-			go func() { o, e := pbfBlock(body); c <- res{o, e} }()
+			go func() { o, e := parse(body); c <- res{o, e} }()
 		}
 	}()
 	for c := range queue {
@@ -118,13 +119,7 @@ func readPBF(path string, fn func([]*Obj) error) (err error) {
 	return rerr
 }
 
-func pbfBlock(blob []byte) (out []*Obj, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = errors.New("poškozený blok PBF")
-		}
-	}()
-	var raw []byte
+func pbfRaw(blob []byte) (raw []byte, err error) {
 	p := pb{dec{b: blob}}
 	for p.more() {
 		switch n, w := p.tag(); n {
@@ -147,10 +142,22 @@ func pbfBlock(blob []byte) (out []*Obj, err error) {
 			p.skip(w)
 		}
 	}
+	return raw, nil
+}
+func pbfBlock(blob []byte) (out []*Obj, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.New("poškozený blok PBF")
+		}
+	}()
+	raw, err := pbfRaw(blob)
+	if err != nil {
+		return nil, err
+	}
 	var str []string
 	var groups [][]byte
 	gran, latO, lonO, dateG := int64(100), int64(0), int64(0), int64(1000)
-	p = pb{dec{b: raw}}
+	p := pb{dec{b: raw}}
 	for p.more() {
 		switch n, w := p.tag(); n {
 		case 1:

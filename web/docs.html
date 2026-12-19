@@ -12,7 +12,7 @@
 <tr><td><code>/v1/matrix?from=&amp;to=</code></td><td>Doby jízdy mezi až 100 × 100 body</td></tr>
 <tr><td><code>/v1/reach?lat=&amp;lon=&amp;minutes=5,10</code></td><td>Kam se dá dojít nebo dojet. S <code>reverse=true</code> odkud</td></tr>
 <tr><td><code>/v1/along?points=&amp;tags=&amp;detour=</code></td><td>Místa podél trasy s nejvyšší zajížďkou v sekundách</td></tr>
-<tr><td><code>/v1/changes?bbox=&amp;from=24h</code></td><td>Co se změnilo. Filtry <code>tags</code>, <code>type</code>, <code>to</code>, <code>geometry=true</code></td></tr>
+<tr><td><code>/v1/changes?bbox=&amp;from=24h</code></td><td>Co se změnilo. Filtry <code>tags</code>, <code>type</code>, <code>user</code>, <code>to</code>, <code>geometry=true</code></td></tr>
 <tr><td><code>/v1/history/way/1112691992</code></td><td>Všechny verze objektu včetně posunů geometrie. Starší verze se berou z openstreetmap.org</td></tr>
 <tr><td><code>/v1/object/way/1112691992?at=</code></td><td>Objekt jako GeoJSON, i ke zvolenému času</td></tr>
 <tr><td><code>/v1/query</code>, <code>/api/interpreter</code></td><td>Overpass QL</td></tr><tr><td><code>/v1/stats?area=Plzeň</code></td><td>Statistiky území: km cest a povrchů, budovy, krajina, místa. Území je název nebo číslo hraniční relace, bez něj celé Česko</td></tr>
@@ -40,7 +40,23 @@ way["building"](49.74,13.37,49.75,13.39)(if: area() &gt; 5000); out geom;
 
 // stav mapy k minulému okamžiku
 [date:"2026-12-18T12:00:00Z"]; way["highway"](49.74,13.37,49.75,13.39); out count;</code></pre>
-<p>Chybí <code>make</code>, <code>convert</code>, <code>for</code>, <code>complete</code>, <code>compare</code>, <code>adiff</code> a filtry podle přispěvatele. Místo <code>adiff</code> použij <code>/v1/changes</code>. Nepodporovaný příkaz skončí srozumitelnou chybou.</p>
+<h3>Výpočty, skupiny a porovnání v čase</h3><pre><code>// počet míst podle druhu
+nwr["amenity"](49.73,13.35,49.76,13.40);
+for (t["amenity"]) { make druh jmeno=_.val, pocet=count(nwr); out; }
+
+// vlastní prvky: kopie tagů, plocha a střed
+way["leisure"="park"](49.7,13.3,49.8,13.5);
+convert park ::id=id(), ::=::, plocha=area(), ::geom=center(geom()); out geom;
+
+// co se změnilo mezi dvěma okamžiky, včetně posunů geometrie
+[adiff:"2026-12-18T00:00:00Z","2026-12-19T00:00:00Z"]; way["highway"](49.7,13.3,49.8,13.5); out meta geom;
+
+// jen cesty, kterým se změnil povrch
+[diff:"48h"]; way["highway"](49.7,13.3,49.8,13.5); compare(delta:t["surface"]); out meta;
+
+// poslední verze od daného přispěvatele
+nwr(user:"jméno")(49.7,13.3,49.8,13.5); out meta;</code></pre>
+<p><code>make</code> a <code>convert</code> umí <code>count</code>, <code>u</code>, <code>min</code>, <code>max</code>, <code>sum</code>, <code>avg</code>, <code>set</code>, <code>gcat</code>, <code>geom</code>, <code>center</code>, <code>hull</code>, <code>area</code>, <code>length</code> a běžné výrazy. <code>complete</code> opakuje blok, dokud přibývají prvky. Filtr <code>user</code> a <code>uid</code> hledá autora poslední verze, uzly bez tagů autora nemají. Z Overpass QL zůstávají nepodporované <code>timeline</code>, <code>retro</code>, <code>localize</code> a <code>user_touched</code>.</p>
 <h2>Náhrada za jiné služby</h2><p>Aplikacím stačí změnit adresu serveru: Overpass <code>/api/interpreter</code>, Nominatim <code>/search</code> a <code>/reverse</code>, OSRM <code>/route/v1/driving/…</code>. Odpovědi mají stejný tvar, ale ne všechna volitelná pole.</p>
 <h2>Jak číst statistiky</h2><ul><li>Znak <code>?</code> znamená, že údaj v mapě chybí, <code>*</code> sdružuje vzácné hodnoty.</li><li>Cesta se celá počítá do území, kde leží její střed, u hranic proto může vzniknout malá odchylka.</li><li>Silnice s oddělenými směry jsou v mapě dvakrát, a tak se i měří.</li><li>Výsledky popisují mapu, ne skutečnost. Kde mappeři údaj nevyplnili, statistika ho nezná.</li></ul><h2>Na co si dát pozor</h2><ul><li>Vlastní historie a <code>[date:]</code> začínají spuštěním serveru, přesný čas je v <code>/v1/status</code>.</li><li>Trasy znají jednosměrky, závory, rychlostní limity a většinu zákazů odbočení. Neznají provoz ani aktuální uzavírky, pokud nejsou v mapě.</li><li>Otevírací doby se složitým zápisem se raději nepovažují za otevřeno.</li><li>Verze a čas změny nejsou u uzlů bez tagů, <code>out meta</code> je u nich vynechá.</li><li>Dotaz může běžet nejvýš 25 sekund a vrátit 400 000 objektů.</li></ul>
 <p>Data © přispěvatelé <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, licence ODbL. Uveď je i ve své aplikaci.</p></main>
