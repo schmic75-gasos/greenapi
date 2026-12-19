@@ -96,6 +96,9 @@ func (p Params) transitOpt() (o *TOpt, walk float64, err error) {
 	if err = errorsFirst(e1, e2, e3); err != nil {
 		return
 	}
+	if p.Get("max_walk") == "" && o.modes&(mBus|mTram|mMetro|mTrolley) == 0 {
+		walk = 3500 // na nádraží bez MHD se chodí dál než na zastávku
+	}
 	o.rides, o.change = int(tr)+1, int32(ch*60)
 	o.wheel, o.noNight = p.Get("wheelchair") == "true", p.Get("night") == "false"
 	return
@@ -114,11 +117,34 @@ func (sv *Server) reachStops(t *Transit, at Pt, walk float64, back bool, o *TOpt
 	}
 	for i := range t.stops {
 		if s := &t.stops[i]; r.Box.has(s.P) && t.spAt[i] != t.spAt[i+1] {
-			if v := r.at(s.P); v != inf {
+			if v := r.at(s.P); v != inf && t.serves(uint32(i), o.modes) {
 				out = append(out, tAccess{uint32(i), int32(v/1000) + 20})
 			}
 		}
 	}
+	return
+}
+// serves říká, zda na zastávce staví některý ze zvolených prostředků.
+func (t *Transit) serves(i, modes uint32) bool {
+	for _, x := range t.sp[t.spAt[i]:t.spAt[i+1]] {
+		if modes>>modeOf(t.routes[t.pats[x.A].Route].Type)&1 == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// twins přidá stejně pojmenované zastávky opodál: nádraží a tramvaj před ním jsou v datech zvlášť.
+func (t *Transit) twins(g uint32) (out []tStopOut) {
+	n := t.names()
+	for k, v := range n {
+		if k == g || v == n[g] && distM(t.stops[k].P, t.stops[g].P) < 700 {
+			if x, ok := t.groupInfo(k); ok {
+				out = append(out, x)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return (out[i].ID == g) != (out[j].ID == g) && out[i].ID == g || (out[i].ID == g) == (out[j].ID == g) && out[i].ID < out[j].ID })
 	return
 }
 func (sv *Server) transitPlan(p Params, r *http.Request) (any, error) {
@@ -164,7 +190,7 @@ func (sv *Server) transitPlan(p Params, r *http.Request) (any, error) {
 		}
 	}
 	if len(from) == 0 || len(to) == 0 {
-		out["note"] = map[bool]string{true: "v okolí začátku", false: "v okolí cíle"}[len(from) == 0] + " není žádná zastávka, zkus zvýšit max_walk"
+		out["note"] = map[bool]string{true: "v okolí začátku", false: "v okolí cíle"}[len(from) == 0] + " není žádná vhodná zastávka, zkus delší chůzi (max_walk) nebo jiné dopravní prostředky"
 		return out, nil
 	}
 	dir := int32(1)
@@ -411,6 +437,8 @@ func (sv *Server) departures(p Params, r *http.Request) (any, error) {
 			groups = []tStopOut{x}
 		} else if groups = t.find(p.Get("stop"), 1); groups == nil {
 			return nil, apiErr{404, "zastávku „" + p.Get("stop") + "“ neznám"}
+		} else {
+			groups = t.twins(groups[0].ID)
 		}
 	default:
 		at, err := p.pt("lat", "lon")
