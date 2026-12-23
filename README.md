@@ -103,6 +103,14 @@ trasa = GreenAPI().route([(49.7475, 13.3776), (49.44, 12.93)], profile="bike", a
 <script src="https://green.zdvac.cz/embed.js" data-co="trasa" data-from="Plzeň" data-to="Klatovy"></script>
 ```
 
+## MCP pro AI agenty
+
+`https://green.zdvac.cz/mcp` je server Model Context Protocol (Streamable HTTP). Nástroje se tvoří z `web/api.json`, takže odpovídají dokumentaci, a volají běžné API včetně limitů a klíčů.
+
+```sh
+claude mcp add --transport http greenapi https://green.zdvac.cz/mcp
+```
+
 ## API klíče
 
 Nepovinné. Bez klíče platí limit na adresu IP (`RATE_PER_MIN`), s klíčem v hlavičce `X-API-Key` limit klíče. V `data/keys.json` jsou jen otisky klíčů, server soubor načte znovu do 15 s po změně. Spotřeba po dnech je v `data/usage.json` a na `/v1/usage`.

@@ -49,6 +49,7 @@ type Server struct {
 	upSlots  chan struct{}
 	memo     memo
 	keys     *keyRing
+	root     http.Handler // celé API, volá ho i MCP
 	asks     askCache
 
 	started time.Time
@@ -1349,6 +1350,7 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/openapi.json", sv.api(1, true, false, openAPI))
 	m.HandleFunc("/v1/status", sv.api(.2, false, true, sv.status))
 	m.HandleFunc("/v1/health", sv.health)
+	m.HandleFunc("/mcp", sv.mcp)
 	m.HandleFunc("/v1/usage", sv.api(.2, false, false, sv.usage))
 	m.HandleFunc("/v1/stats", sv.api(1, true, true, sv.statsArea))
 	m.HandleFunc("/v1/stats/areas", sv.api(.4, true, true, sv.statsAreas))
@@ -1500,7 +1502,8 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 			})
 		}
 	}()
-	h := &http.Server{Addr: addr, Handler: sv.mux(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
+	sv.root = sv.mux()
+	h := &http.Server{Addr: addr, Handler: sv.root, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 	log.Printf("GreenAPI běží na %s, data k %s", addr, iso(s.time))
 	ln, err := listen(addr)
 	must(err)

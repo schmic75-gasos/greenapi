@@ -56,6 +56,11 @@ const { elements } = await g.query('[out:json];node["natural"="peak"](49.1,13.1,
 // nové změny v obci, jakmile přijdou
 const stop = g.watch({ area: 'Plzeň' }, z =&gt; console.log(z.user, z.action, z.name));</code></pre>
 <p>Pro běžný skript bez modulů je <code>BASE/lib/greenapi.js</code>, vytvoří globální <code>GreenAPI</code>. Typy pro TypeScript: <a href="/lib/greenapi.d.ts">greenapi.d.ts</a>. Do ostrého provozu si soubor raději zkopíruj k sobě. Cokoli, co nemá vlastní metodu, zavoláš přes <code>g.call('/v1/…', parametry)</code>.</p>
+<h2 id="mcp">MCP pro AI agenty</h2><p>GreenAPI je zároveň server <a href="https://modelcontextprotocol.io">Model Context Protocol</a>. Agent (Claude, ChatGPT, Cursor a další) tak může sám hledat adresy, plánovat trasy, ptát se na místa nebo spouštět Overpass dotazy. Adresa je <code>BASE/mcp</code>, transport Streamable HTTP, bez přihlášení.</p>
+<pre><code>claude mcp add --transport http greenapi BASE/mcp</code></pre>
+<p>Ostatní klienti mají v nastavení obvykle stejný zápis:</p>
+<pre><code>{ "mcpServers": { "greenapi": { "type": "http", "url": "BASE/mcp" } } }</code></pre>
+<p>Nástroje odpovídají adresám v tomto přehledu (<code>ask</code>, <code>search</code>, <code>route</code>, <code>transit</code>, <code>query</code>, <code>stats</code>…) a mají stejné parametry. Všechny jen čtou. Platí pro ně stejný limit jako pro API. S klíčem stačí přidat hlavičku <code>X-API-Key</code> (u Claude Code <code>--header "X-API-Key: g_…"</code>). Trasa vrací geometrii jen na požádání a velké výsledky se zkracují, aby se vešly agentovi do kontextu.</p>
 <h2 id="python">Knihovna pro Python</h2><p>Jeden soubor <a href="/lib/greenapi.py">greenapi.py</a> bez závislostí, Python 3.8 a novější. Metody se jmenují stejně jako v JavaScriptu, volitelné parametry se předávají pojmenované.</p>
 <pre><code>from greenapi import GreenAPI, GreenError
 
