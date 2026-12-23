@@ -90,7 +90,41 @@ function lineChart(list, unit = '') { // [{day, value}]
   return g;
 }
 const ago = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'před chvílí' : m < 90 ? `před ${m} min` : `před ${Math.round(m / 60)} h`; };
-function tiles(map) { return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'tiles', attribution: '© přispěvatelé <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map); }
+// Podklad: GreenMap (vlastní turistická mapa), OSM Carto jako volba a záloha, když GreenMap neodpovídá.
+const GREENMAP = 'https://maps.zdvac.cz';
+const OSM_ATTR = '© přispěvatelé <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+let greenmapLibs;
+function loadGreenMap() {
+  const js = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+  if (!greenmapLibs) {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = GREENMAP + '/vendor/maplibre-gl.css'; document.head.append(css);
+    greenmapLibs = fetch(GREENMAP + '/health', { signal: AbortSignal.timeout(4000) }).then(r => { if (!r.ok) throw new Error('GreenMap neodpovídá'); })
+      .then(() => window.maplibregl || js(GREENMAP + '/vendor/maplibre-gl.js'))
+      .then(() => Promise.all([js(GREENMAP + '/vendor/leaflet-maplibre-gl.js'), js(GREENMAP + '/vendor/maplibre-contour.js'), js(GREENMAP + '/greenmap.js')]));
+  }
+  return greenmapLibs;
+}
+function tiles(map) {
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'tiles', attribution: OSM_ATTR });
+  const want = localStorage.getItem('podklad') || 'greenmap';
+  osm.addTo(map); // hned je co vidět, GreenMap ho nahradí, až se načte
+  loadGreenMap().then(() => {
+    const gm = L.maplibreGL({ style: GreenMap.style({ base: GREENMAP }), attribution: '<a href="' + GREENMAP + '">GreenMap</a> · ' + OSM_ATTR + ' · výšky © <a href="https://mapterhorn.com/attribution">Mapterhorn</a>' });
+    const ctl = L.control.layers({ GreenMap: gm, 'OSM Carto': osm }, null, { position: 'bottomright' }).addTo(map);
+    let ready = false;
+    gm.on('add', () => {
+      gm.getContainer().classList.add('tiles');
+      const m = gm.getMaplibreMap();
+      if (!ready) { ready = true; GreenMap.setup(m); m.on('style.load', () => GreenMap.setup(m)); }
+      let fails = 0; // dlaždice GreenMap opakovaně selhávají: zpátky na OSM Carto
+      m.on('error', e => { if (e.sourceId === 'gm' && ++fails === 6) { map.removeLayer(gm); osm.addTo(map); } });
+    });
+    map.on('baselayerchange', e => localStorage.setItem('podklad', e.layer === gm ? 'greenmap' : 'osm'));
+    if (want === 'greenmap') { gm.addTo(map); map.removeLayer(osm); }
+    tiles.control = ctl;
+  }).catch(() => {}); // GreenMap nedostupná: zůstává OSM Carto
+  return osm;
+}
 
 /* České názvy hodnot */
 const CZ = {
