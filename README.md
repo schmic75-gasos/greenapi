@@ -93,8 +93,24 @@ import { GreenAPI } from 'https://green.zdvac.cz/lib/greenapi.mjs';
 const trasa = await new GreenAPI().route([[49.7475, 13.3776], [49.44, 12.93]], { profile: 'bike', avoid: ['main', 'unpaved'] });
 ```
 
+```python
+# curl -O https://green.zdvac.cz/lib/greenapi.py
+from greenapi import GreenAPI
+trasa = GreenAPI().route([(49.7475, 13.3776), (49.44, 12.93)], profile="bike", avoid="main,unpaved")
+```
+
 ```html
 <script src="https://green.zdvac.cz/embed.js" data-co="trasa" data-from="Plzeň" data-to="Klatovy"></script>
+```
+
+## API klíče
+
+Nepovinné. Bez klíče platí limit na adresu IP (`RATE_PER_MIN`), s klíčem v hlavičce `X-API-Key` limit klíče. V `data/keys.json` jsou jen otisky klíčů, server soubor načte znovu do 15 s po změně. Spotřeba po dnech je v `data/usage.json` a na `/v1/usage`.
+
+```sh
+docker compose exec green /app/greenapi key add /data jmeno 3000   # vypíše klíč, jen jednou
+docker compose exec green /app/greenapi key list /data
+docker compose exec green /app/greenapi key disable /data jmeno     # enable, remove
 ```
 
 ## Vlastní server

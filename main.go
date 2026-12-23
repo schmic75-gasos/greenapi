@@ -22,6 +22,8 @@ func main() {
 		perMin, _ := strconv.ParseFloat(env("RATE_PER_MIN", "600"), 64)
 		at, _ := strconv.Atoi(env("COMPACT_AT", "250000"))
 		serve(os.Args[2], env("ADDR", ":8080"), perMin, at, env("FOLLOW", "1") == "1")
+	case "key":
+		keyCommand(os.Args[2:])
 	case "front":
 		front(os.Args[2], env("ADDR", ":8080"))
 	case "ql":

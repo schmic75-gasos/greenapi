@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"log"
 	"os"
@@ -50,6 +51,7 @@ type Store struct {
 
 	dem       *DEM
 	transit   atomic.Pointer[Transit]
+	quick     atomic.Pointer[QuickIndex]
 	regionTry time.Time
 	seg0seq   int64 // dávka, ve které byl program spuštěn
 }
@@ -357,6 +359,24 @@ func (h *Hit) Obj() *Obj {
 		h.o = decode(h.raw, h.dict)
 	}
 	return h.o
+}
+
+// Light vrátí objekt jen s tagy, bez bodů a členů. Na řazení stačí a je výrazně levnější.
+func (h *Hit) Light() *Obj {
+	if h.o != nil {
+		return h.o
+	}
+	return decodeTags(h.raw, h.dict)
+}
+
+// Later vrátí funkci, která celý objekt rozbalí až později. Bajty segmentu se kopírují,
+// protože čtečka svůj buffer znovu používá.
+func (h *Hit) Later() func() *Obj {
+	if o := h.o; o != nil {
+		return func() *Obj { return o }
+	}
+	raw, d := bytes.Clone(h.raw), h.dict
+	return func() *Obj { return decode(raw, d) }
 }
 
 func (s *Store) Scan(q *Scan, fn func(*Hit) bool) error {

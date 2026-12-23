@@ -9,7 +9,16 @@ services:
     ports:
       - "80:8080"
     environment:
-      GOGC: "40"
-      GOMEMLIMIT: "1800MiB"
+      # Při výměně verze běží dva procesy naráz. Stará verze si limit stáhne k živé haldě,
+      # nová smí mít celý. 2400 + asi 1300 MiB se vejde do 4 GB i s rezervou.
+      GOGC: "60"
+      GOMEMLIMIT: "2400MiB"
       RATE_PER_MIN: "600"
       COMPACT_AT: "40000"
+    healthcheck:
+      # 200, když je načtená síť a data nejsou starší než hodinu (HEALTH_MAX_LAG)
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/v1/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20m

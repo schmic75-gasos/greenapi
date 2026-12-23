@@ -54,3 +54,18 @@ func TestSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionIgnoresComments(t *testing.T) {
+	a := []byte("package x\n\n// komentář\nfunc f() int { return 1 }\n")
+	b := []byte("package x\nfunc f() int {\n\treturn 1 // jiný komentář\n}\n")
+	c := []byte("package x\nfunc f() int { return 2 }\n")
+	if version(a) != version(b) {
+		t.Error("komentáře a formátování nemají měnit otisk")
+	}
+	if version(a) == version(c) {
+		t.Error("změna kódu má změnit otisk")
+	}
+	if !statsOK(rawVersion(srcStats)) || !statsOK(statsVersion()) || statsOK("jiná") {
+		t.Error("statistiky mají přijmout starý i nový otisk a nic jiného")
+	}
+}

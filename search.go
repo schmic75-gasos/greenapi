@@ -309,6 +309,12 @@ func (s *Store) search(text string, o SearchOpt) []*Place {
 	if len(words) == 0 || len(words) > 12 {
 		return nil
 	}
+	// Krátký začátek slova odpovídá tisícům slov, průchod by četl z disku. Stačí sídla a známá místa z paměti.
+	if o.Prefix && len(words[len(words)-1]) <= 3 && o.Kind == "" && !o.Tags {
+		if r := s.quickSearch(words, o); len(r) > 0 && 2*len(r) >= o.Limit {
+			return r
+		}
+	}
 	dl := time.Now().Add(1500 * time.Millisecond)
 	res := s.searchWords(words, o, dl)
 	if len(res) == 0 && len(words) > 1 { // vynechá postupně jedno slovo
@@ -355,8 +361,9 @@ func (s *Store) searchWords(words []string, o SearchOpt, dl time.Time) []*Place 
 		combos = next[:min(len(next), 24)]
 	}
 	type found struct {
-		o *Obj
-		s float64
+		o    *Obj // jen tagy, na řazení
+		full func() *Obj
+		s    float64
 	}
 	best := map[uint64]found{}
 	full := strings.Join(words, " ")
@@ -375,7 +382,7 @@ func (s *Store) searchWords(words []string, o SearchOpt, dl time.Time) []*Place 
 			}
 			seen := 0
 			s.Scan(&Scan{Types: 7, Box: o.Box, Terms: ts, Deadline: dl}, func(h *Hit) bool {
-				x := h.Obj()
+				x := h.Light()
 				seen++
 				if old, ok := best[h.Key()]; ok && old.s >= 100 {
 					return seen < 4000
@@ -419,8 +426,11 @@ func (s *Store) searchWords(words []string, o SearchOpt, dl time.Time) []*Place 
 				if o.Near != nil {
 					sc -= min(34, 11*math.Log10(1+distM(*o.Near, x.Box.center())/1000))
 				}
-				if old, ok := best[h.Key()]; !ok || sc > old.s {
-					best[h.Key()] = found{x, sc}
+				if old, ok := best[h.Key()]; !ok {
+					best[h.Key()] = found{x, h.Later(), sc}
+				} else if sc > old.s {
+					old.o, old.s = x, sc
+					best[h.Key()] = old
 				}
 				return seen < 4000
 			})
@@ -445,8 +455,9 @@ func (s *Store) searchWords(words []string, o SearchOpt, dl time.Time) []*Place 
 	var out []*Place
 	seen := map[string]Pt{}
 	for _, f := range l {
-		p := s.place(f.o, o.Tags)
-		at := f.o.Box.center()
+		full := f.full()
+		p := s.place(full, o.Tags)
+		at := full.Box.center()
 		far := 400.0
 		if f.o.Get("highway") != "" || f.o.Get("place") != "" || f.o.Get("boundary") != "" {
 			far = 15000 // ulice je rozsekaná na mnoho úseků, obec má bod i hranici

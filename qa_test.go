@@ -50,7 +50,7 @@ func TestDocsComplete(t *testing.T) {
 	src, err := os.ReadFile("http.go")
 	must(err)
 	routes, docs, used := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for _, m := range regexp.MustCompile(`m\.HandleFunc\("(/[^"]+)", sv\.api`).FindAllStringSubmatch(string(src), -1) {
+	for _, m := range regexp.MustCompile(`m\.HandleFunc\("(/[^"]+)", sv\.(?:api|health)`).FindAllStringSubmatch(string(src), -1) {
 		routes[m[1]] = true
 	}
 	for _, d := range apiDocs() {

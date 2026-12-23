@@ -294,7 +294,7 @@ func (sv *Server) weekOf(week string, area *Admin) (*Weekly, error) {
 	}
 	s := sv.s
 	if start.AddDate(0, 0, 7).Unix() <= s.seg0() || start.Unix() > s.time {
-		return nil, apiErr{404, "pro tento týden nejsou data, záznam změn začíná " + iso(s.seg0())}
+		return nil, apiErr{code: 404, msg: "pro tento týden nejsou data, záznam změn začíná " + iso(s.seg0())}
 	}
 	path := s.dir + "/weekly/" + week + ".json"
 	if area == nil {

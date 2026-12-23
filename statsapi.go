@@ -42,7 +42,7 @@ func (sv *Server) st() (*Stats, error) {
 	if st := sv.s.stats.Load(); st != nil {
 		return st, nil
 	}
-	return nil, apiErr{503, "statistiky se ještě počítají, zkus to za minutu"}
+	return nil, apiErr{code: 503, msg: "statistiky se ještě počítají, zkus to za minutu"}
 }
 func (st *Stats) areaOut(s *Store, i uint32) areaOut {
 	a := st.list[i]
@@ -112,7 +112,7 @@ func (st *Stats) findArea(p Params, k string) (uint32, error) {
 		if i, ok := st.area[id]; ok {
 			return i, nil
 		}
-		return 0, apiErr{404, "území s tímto číslem neznám"}
+		return 0, apiErr{code: 404, msg: "území s tímto číslem neznám"}
 	}
 	n, best := norm(v), uint32(0)
 	score := func(a *Admin) float64 { // stejně pojmenovaných obcí je víc, přednost má větší
@@ -124,7 +124,7 @@ func (st *Stats) findArea(p Params, k string) (uint32, error) {
 		}
 	}
 	if best == 0 {
-		return 0, apiErr{404, "území „" + v + "“ neznám"}
+		return 0, apiErr{code: 404, msg: "území „" + v + "“ neznám"}
 	}
 	return best, nil
 }
@@ -545,7 +545,7 @@ func (sv *Server) tagInfo(p Params, r *http.Request) (any, error) {
 	ks := st.keys[key]
 	if ks == nil || ks.N == [3]int32{} {
 		st.mu.RUnlock()
-		return nil, apiErr{404, "klíč „" + key + "“ se v Česku nepoužívá"}
+		return nil, apiErr{code: 404, msg: "klíč „" + key + "“ se v Česku nepoužívá"}
 	}
 	out := map[string]any{"key": key, "attribution": attribution, "data_time": iso(s.time)}
 	n := ks.N
@@ -570,7 +570,7 @@ func (sv *Server) tagInfo(p Params, r *http.Request) (any, error) {
 	total := s.seg.terms.est(tm, tm|ordMask)
 	step := max(1, (total+want-1)/want)
 	if n == [3]int32{} && total == 0 {
-		return nil, apiErr{404, "tag „" + key + "=" + val + "“ se v Česku nepoužívá"}
+		return nil, apiErr{code: 404, msg: "tag „" + key + "=" + val + "“ se v Česku nepoužívá"}
 	}
 	f := &Filter{K: key}
 	if val != "" {
@@ -900,7 +900,7 @@ func (sv *Server) taginfo4(p Params, r *http.Request) (any, error) {
 		}
 		total = 4
 	default:
-		return nil, apiErr{404, "z API taginfo umím keys/all, key/values, key/stats a tag/stats"}
+		return nil, apiErr{code: 404, msg: "z API taginfo umím keys/all, key/values, key/stats a tag/stats"}
 	}
 	return map[string]any{"url": r.URL.RequestURI(), "data_until": iso(sv.s.time), "page": pg, "rp": rp, "total": total, "data": data}, nil
 }

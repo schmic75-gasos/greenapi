@@ -159,7 +159,7 @@
   "group": "Hledání míst",
   "path": "/v1/near",
   "title": "Nejbližší objekty",
-  "desc": "Nejbližší místa s danými tagy seřazená podle skutečné vzdálenosti, u ploch a čar k jejich okraji. Hledání se samo rozšiřuje, dokud není jisté, že nic bližšího nechybí.",
+  "desc": "Nejbližší místa s danými tagy seřazená podle skutečné vzdálenosti, u ploch a čar k jejich okraji. Hledání se samo rozšiřuje, dokud není jisté, že nic bližšího nechybí. Místo tags se přijme i tag.",
   "cost": 1,
   "params": [
    [
@@ -212,7 +212,7 @@
   "group": "Trasy",
   "path": "/v1/route",
   "title": "Trasa",
-  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení.",
+  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Místo points jde poslat from, to a případně via.",
   "cost": 1,
   "params": [
    [
@@ -402,6 +402,13 @@
     "ano/ne",
     "false",
     "Přidá složení trasy podle povrchu, druhu cest, osvětlení a hladkosti",
+    ""
+   ],
+   [
+    "format",
+    "text",
+    "json",
+    "json, nebo gpx pro soubor GPX 1.1 s výškami v bodech",
     ""
    ]
   ],
@@ -613,7 +620,7 @@
   "group": "Trasy",
   "path": "/v1/along",
   "title": "Místa podél trasy",
-  "desc": "Místa, ke kterým stačí sjet z trasy nejvýš o zadaný počet sekund. detour_s je skutečná zajížďka, arrival_s čas dojezdu na místo.",
+  "desc": "Místa, ke kterým stačí sjet z trasy nejvýš o zadaný počet sekund. detour_s je skutečná zajížďka, arrival_s čas dojezdu na místo. Místo tags se přijme i tag.",
   "cost": 3,
   "params": [
    [
@@ -1884,6 +1891,34 @@
   "cost": 0.2,
   "params": [],
   "example": "/v1/status",
+  "type": ""
+ },
+ {
+  "group": "Server",
+  "path": "/v1/health",
+  "title": "Kontrola dostupnosti",
+  "desc": "Pro hlídání a Docker healthcheck. Vrací 200, když je načtená silniční síť a data nejsou starší než hodinu, jinak 503 a seznam problémů. Nepočítá se do limitu.",
+  "cost": 0,
+  "params": [],
+  "example": "/v1/health",
+  "type": ""
+ },
+ {
+  "group": "Server",
+  "path": "/v1/usage",
+  "title": "Spotřeba API klíče",
+  "desc": "S klíčem v hlavičce X-API-Key vrátí jeho limit a počty dotazů po dnech. Bez klíče jen limit pro adresu IP.",
+  "cost": 0.2,
+  "params": [
+   [
+    "days",
+    "celé číslo",
+    "30",
+    "Kolik dní zpět, nejvýš 90",
+    ""
+   ]
+  ],
+  "example": "/v1/usage",
   "type": ""
  },
  {

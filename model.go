@@ -284,6 +284,23 @@ func (r *dec) head(o *Obj) {
 		o.Box = Box{int32(s), int32(w), int32(n), int32(e)}
 	}
 }
+
+// decodeTags rozbalí jen hlavičku, tagy a metadata. Body cest a členy relací vynechá.
+func decodeTags(b []byte, d *Dict) *Obj {
+	o, r := &Obj{}, dec{b: b}
+	r.head(o)
+	if n := int(r.u()); n > 0 {
+		o.Tags = make([]Tag, n)
+		for i := range o.Tags {
+			k, kr := r.str()
+			v, vr := r.str()
+			o.Tags[i] = Tag{pick(k, kr, d.Keys), pick(v, vr, d.Vals)}
+		}
+	}
+	o.Ver, o.TS = int32(r.u()), r.i()+tsBase
+	o.CS = int64(r.u())
+	return o
+}
 func decode(b []byte, d *Dict) *Obj {
 	o, r := &Obj{}, dec{b: b}
 	r.head(o)

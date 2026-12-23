@@ -66,7 +66,7 @@ func (sv *Server) qa(p Params, r *http.Request) (any, error) {
 		return nil, bad("zadej bbox, area nebo lat a lon")
 	}
 	if km := distM(Pt{box.S, box.W}, Pt{box.S, box.E}) / 1000 * distM(Pt{box.S, box.W}, Pt{box.N, box.W}) / 1000; km > 1500 {
-		return nil, apiErr{413, "oblast je příliš velká, přibliž mapu nebo zvol menší obec"}
+		return nil, apiErr{code: 413, msg: "oblast je příliš velká, přibliž mapu nebo zvol menší obec"}
 	}
 	lim, err := p.num("limit", 300, 1, 2000)
 	if err != nil {

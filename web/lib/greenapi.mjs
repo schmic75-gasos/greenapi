@@ -1,13 +1,13 @@
 /*! GreenAPI pro JavaScript | MIT | https://green.zdvac.cz/docs#knihovna */
 export class GreenError extends Error {
-  constructor(status, message, retryAfter) { super(message); this.name = 'GreenError'; this.status = status; this.retryAfter = retryAfter; }
+  constructor(status, message, retryAfter, info = {}) { super(message); this.name = 'GreenError'; this.status = status; this.retryAfter = retryAfter; this.code = info.code; this.param = info.param; this.hint = info.hint; }
 }
 const pts = p => Array.isArray(p) ? p.map(x => Array.isArray(x) ? x.join(',') : `${x.lat},${x.lon ?? x.lng}`).join(';') : p;
 const box = b => Array.isArray(b) ? b.join(',') : b && typeof b.getSouth === 'function' ? [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].join(',') : b;
 
 export class GreenAPI {
-  /** base: adresa serveru, retries: kolikrát počkat při vytížení, timeout v ms */
-  constructor({ base = 'https://green.zdvac.cz', retries = 2, timeout = 30000, fetch: f } = {}) { this.base = base.replace(/\/+$/, ''); this.retries = retries; this.timeout = timeout; this.fetch = f || ((...a) => globalThis.fetch(...a)); }
+  /** base: adresa serveru, retries: kolikrát počkat při vytížení, timeout v ms, key: nepovinný API klíč s vyšším limitem */
+  constructor({ base = 'https://green.zdvac.cz', retries = 2, timeout = 30000, fetch: f, key } = {}) { this.base = base.replace(/\/+$/, ''); this.retries = retries; this.timeout = timeout; this.key = key; this.fetch = f || ((...a) => globalThis.fetch(...a)); }
 
   /** Obecné volání libovolné adresy. options: { signal, text } */
   async call(path, params = {}, { signal, text = false } = {}) {
@@ -19,11 +19,11 @@ export class GreenAPI {
       signal?.addEventListener('abort', off, { once: true });
       try {
         // Dlouhé dotazy se nevejdou do adresy, krátké se metodou GET lépe ukládají do mezipaměti
-        const long = String(body).length > 1500, r = await this.fetch(this.base + path + (long || ![...body].length ? '' : '?' + body), { signal: stop.signal, ...(long && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(body)) }) });
+        const long = String(body).length > 1500, headers = { ...(this.key && { 'X-API-Key': this.key }), ...(long && { 'Content-Type': 'application/json' }) }, r = await this.fetch(this.base + path + (long || ![...body].length ? '' : '?' + body), { signal: stop.signal, headers, ...(long && { method: 'POST', body: JSON.stringify(Object.fromEntries(body)) }) });
         if (r.ok) return text ? await r.text() : await r.json();
         const wait = Number(r.headers.get('retry-after')) || 0;
         if ((r.status === 429 || r.status === 503) && i < this.retries) { await r.body?.cancel(); await new Promise(ok => setTimeout(ok, Math.min(wait || 1 + i * 2, 30) * 1000)); continue; }
-        throw new GreenError(r.status, (await r.json().catch(() => ({}))).error || `Chyba ${r.status}`, wait);
+        const e = await r.json().catch(() => ({})); throw new GreenError(r.status, e.error || `Chyba ${r.status}`, wait, e);
       } catch (e) { throw stop.signal.aborted && !(e instanceof GreenError) ? stop.signal.reason ?? e : e; } finally { clearTimeout(timer); signal?.removeEventListener('abort', off); }
     }
   }
@@ -61,6 +61,10 @@ export class GreenAPI {
   weekly(o = {}, x) { return this.call('/v1/weekly', o, x); }
   tag(key, value, o = {}, x) { return this.call('/v1/tags/info', { key, value, ...o }, x); }
   status(x) { return this.call('/v1/status', {}, x); }
+  /** Spotřeba API klíče po dnech */
+  usage(o = {}, x) { return this.call('/v1/usage', o, x); }
+  /** Trasa jako text GPX */
+  gpx(points, o = {}, x) { return this.call('/v1/route', { points: pts(points), ...o, format: 'gpx' }, { ...x, text: true }); }
 
   /** Vloží do prvku živou mapu. what: { co: 'trasa', from, to } a další pole z tlačítka Odkaz */
   embed(target, what = {}, { height = 420 } = {}) {

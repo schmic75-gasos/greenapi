@@ -48,6 +48,8 @@ type Server struct {
 	up       sync.Map
 	upSlots  chan struct{}
 	memo     memo
+	keys     *keyRing
+	asks     askCache
 
 	started time.Time
 }
@@ -60,13 +62,6 @@ type bucket struct {
 	n  float64
 	t  time.Time
 }
-type apiErr struct {
-	code int
-	msg  string
-}
-
-func (e apiErr) Error() string     { return e.msg }
-func bad(f string, a ...any) error { return apiErr{400, fmt.Sprintf(f, a...)} }
 
 func clientIP(r *http.Request) string {
 	if v := r.Header.Get("X-Forwarded-For"); v != "" { // poslední adresu připsala naše proxy, dřívější si může klient vymyslet
@@ -75,22 +70,6 @@ func clientIP(r *http.Request) string {
 	}
 	h, _, _ := net.SplitHostPort(r.RemoteAddr)
 	return h
-}
-func (sv *Server) allow(ip string, cost float64) bool {
-	if sv.perMin <= 0 {
-		return true
-	}
-	v, _ := sv.limits.LoadOrStore(ip, &bucket{n: sv.perMin, t: time.Now()})
-	b := v.(*bucket)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := time.Now()
-	b.n, b.t = min(sv.perMin, b.n+now.Sub(b.t).Minutes()*sv.perMin), now
-	if b.n < cost {
-		return false
-	}
-	b.n -= cost
-	return true
 }
 
 // Params sjednocuje parametry z adresy, formuláře i JSON těla.
@@ -105,7 +84,7 @@ func (p Params) pt(a, b string) (Pt, error) {
 	la, e1 := strconv.ParseFloat(p.Get(a), 64)
 	lo, e2 := strconv.ParseFloat(p.Get(b), 64)
 	if e1 != nil || e2 != nil || math.Abs(la) > 90 || math.Abs(lo) > 180 || math.IsNaN(la+lo) {
-		return Pt{}, bad("chybí platné %s a %s", a, b)
+		return Pt{}, badParam(a, "chybí platné %s a %s", a, b)
 	}
 	return mkPt(la, lo), nil
 }
@@ -115,7 +94,7 @@ func (p Params) num(k string, def, lo, hi float64) (float64, error) {
 	}
 	f, err := strconv.ParseFloat(p.Get(k), 64)
 	if err != nil || !(f >= lo && f <= hi) {
-		return 0, bad("%s má být od %g do %g", k, lo, hi)
+		return 0, badParam(k, "%s má být od %g do %g", k, lo, hi)
 	}
 	return f, nil
 }
@@ -125,12 +104,12 @@ func (p Params) pts(k string, lo, hi int) (out []Pt, err error) {
 		la, e1 := strconv.ParseFloat(strings.TrimSpace(a), 64)
 		lo, e2 := strconv.ParseFloat(strings.TrimSpace(b), 64)
 		if !ok || e1 != nil || e2 != nil || !(math.Abs(la) <= 90 && math.Abs(lo) <= 180) {
-			return nil, bad("%s má tvar šířka,délka;šířka,délka", k)
+			return nil, badParam(k, "%s má tvar šířka,délka;šířka,délka", k)
 		}
 		out = append(out, mkPt(la, lo))
 	}
 	if len(out) < lo || len(out) > hi {
-		return nil, bad("%s potřebuje %d až %d bodů", k, lo, hi)
+		return nil, badParam(k, "%s potřebuje %d až %d bodů", k, lo, hi)
 	}
 	return
 }
@@ -143,15 +122,15 @@ func (p Params) box() (*Box, error) {
 	for i := range a {
 		var err error
 		if len(f) != 4 {
-			return nil, bad("bbox má tvar jih,západ,sever,východ")
+			return nil, badParam("bbox", "bbox má tvar jih,západ,sever,východ")
 		}
 		if a[i], err = strconv.ParseFloat(strings.TrimSpace(f[i]), 64); err != nil || math.IsNaN(a[i]) {
-			return nil, bad("bbox má tvar jih,západ,sever,východ")
+			return nil, badParam("bbox", "bbox má tvar jih,západ,sever,východ")
 		}
 	}
 	s, n := mkPt(a[0], a[1]), mkPt(a[2], a[3])
 	if s.Lat > n.Lat || s.Lon > n.Lon {
-		return nil, bad("bbox má tvar jih,západ,sever,východ")
+		return nil, badParam("bbox", "bbox má tvar jih,západ,sever,východ")
 	}
 	return &Box{s.Lat, s.Lon, n.Lat, n.Lon}, nil
 }
@@ -168,7 +147,7 @@ func (p Params) profile() (int, error) {
 	if i := slices.Index(profName, v); i >= 0 {
 		return i, nil
 	}
-	return 0, bad("profile je car, bike nebo foot")
+	return 0, badParam("profile", "profile je car, bike nebo foot")
 }
 func (p Params) keep() (func(*Obj) bool, error) {
 	v := p.Get("open")
@@ -179,7 +158,7 @@ func (p Params) keep() (func(*Obj) bool, error) {
 	if v != "now" {
 		var err error
 		if t, err = time.ParseInLocation("2006-01-02T15:04", v, zonePrague); err != nil {
-			return nil, bad("open je now nebo místní čas 2026-12-24T18:00")
+			return nil, badParam("open", "open je now nebo místní čas 2026-12-24T18:00")
 		}
 	}
 	return func(o *Obj) bool { x, ok := openAt(o.Get("opening_hours"), t); return ok && x }, nil
@@ -200,26 +179,24 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Headers", "Content-Type, X-Requested-With, Accept")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, X-Requested-With, Accept, Authorization, X-API-Key")
+		h.Set("Access-Control-Expose-Headers", "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Cost, X-Cache, Server-Timing")
 		h.Set("X-Content-Type-Options", "nosniff")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
 			return
 		}
-		if r.Method != "GET" && r.Method != "POST" && r.Method != "HEAD" {
-			sv.fail(w, 405, "použij GET nebo POST")
-			return
-		}
-		if !sv.allow(clientIP(r), cost) {
-			h.Set("Retry-After", "10")
-			sv.fail(w, 429, "příliš mnoho dotazů, zkus to za chvíli")
-			return
-		}
 		p := Params{query(r.URL.RawQuery)}
+		var given []string
+		fail := func(err error) { sv.failErr(w, r, err, given) }
+		if r.Method != "GET" && r.Method != "POST" && r.Method != "HEAD" {
+			fail(apiErr{code: 405, msg: "použij GET nebo POST"})
+			return
+		}
 		if r.Method == "POST" {
 			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 			if err != nil {
-				sv.fail(w, 413, "dotaz je větší než 1 MB")
+				fail(apiErr{code: 413, msg: "dotaz je větší než 1 MB"})
 				return
 			}
 			ct := r.Header.Get("Content-Type")
@@ -236,10 +213,50 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 				p.Set("data", string(b))
 			}
 		}
+		// Klíč: s ním platí jeho vlastní limit, bez něj limit na adresu IP.
+		id, per, keyName := clientIP(r), sv.perMin, ""
+		if k := requestKey(r, p); k != "" && sv.keys != nil {
+			ak := sv.keys.lookup(k)
+			if ak == nil || ak.Disabled {
+				fail(apiErr{code: 401, msg: errUnauthorized.Error(), kind: "unauthorized"})
+				return
+			}
+			id, per, keyName = "key:"+ak.Name, ak.PerMin, ak.Name
+		}
+		p.Del("key")
+		p.Del("api_key")
+		applyAliases(r.URL.Path, p)
+		for k := range p.Values {
+			given = append(given, k)
+		}
+		ok, left, wait := sv.take(id, per, cost)
+		if per > 0 {
+			h.Set("X-RateLimit-Limit", strconv.FormatFloat(per, 'f', -1, 64))
+			h.Set("X-RateLimit-Remaining", strconv.Itoa(int(max(0, left))))
+			h.Set("X-RateLimit-Cost", strconv.FormatFloat(cost, 'f', -1, 64))
+		}
+		if keyName != "" {
+			sv.keys.count(keyName, cost, !ok)
+		}
+		if !ok {
+			h.Set("Retry-After", strconv.Itoa(wait))
+			fail(apiErr{code: 429, msg: fmt.Sprintf("příliš mnoho dotazů, zkus to za %d s", wait)})
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), keyCtx{}, keyName))
 		key := ""
 		if useCache && !(timed[r.URL.Path] && (p.Get("time") == "" || p.Get("time") == "now")) {
 			key = r.URL.Path + "?" + p.Encode()
 			if c, ok := sv.cached(key); ok {
+				h.Set("X-Cache", "HIT")
+				sv.send(w, r, c)
+				return
+			}
+		}
+		askK, askTTL := "", time.Duration(0)
+		if r.URL.Path == "/v1/ask" {
+			askK, askTTL = askKey(p)
+			if c, ok := sv.asks.get(askK); ok {
 				h.Set("X-Cache", "HIT")
 				sv.send(w, r, c)
 				return
@@ -250,7 +267,7 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 			defer func() { <-sv.slots }()
 		case <-time.After(5 * time.Second):
 			h.Set("Retry-After", "3")
-			sv.fail(w, 503, "server je právě vytížený")
+			fail(apiErr{code: 503, msg: "server je právě vytížený", kind: "busy"})
 			return
 		case <-r.Context().Done():
 			return
@@ -261,8 +278,12 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 		err := func() (err error) {
 			defer func() {
 				if e := recover(); e != nil {
+					if e == errTooBig {
+						err = errTooBig
+						return
+					}
 					log.Printf("chyba v %s: %v\n%s", r.URL.Path, e, debug.Stack())
-					err = apiErr{500, "vnitřní chyba serveru"}
+					err = apiErr{code: 500, msg: "vnitřní chyba serveru"}
 				}
 			}()
 			if locked {
@@ -274,19 +295,7 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 			return
 		}()
 		if err != nil {
-			code := 400
-			var a apiErr
-			switch {
-			case errors.As(err, &a):
-				code = a.code
-			case err == errTimeout:
-				code = 504
-			case err == errTooBig:
-				code = 413
-			case err == errNoRoute || err == errNoSnap:
-				code = 404
-			}
-			sv.fail(w, code, err.Error())
+			fail(err)
 			return
 		}
 		c := cached{}
@@ -309,14 +318,47 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 		if key != "" {
 			sv.keep(key, c, gen)
 		}
+		if askK != "" {
+			sv.asks.put(askK, c, askTTL)
+		}
 		h.Set("Server-Timing", fmt.Sprintf("green;dur=%.2f", float64(time.Since(t0).Microseconds())/1000))
 		sv.send(w, r, c)
 	}
 }
+
+type keyCtx struct{}
+
+// failErr převede chybu na stav a jednotné tělo odpovědi.
+func (sv *Server) failErr(w http.ResponseWriter, r *http.Request, err error, given []string) {
+	code, kind, param := 400, "", ""
+	var a apiErr
+	switch {
+	case errors.As(err, &a):
+		code, kind, param = a.code, a.kind, a.param
+		if code == 503 && kind == "" && strings.Contains(a.msg, "ještě") {
+			kind = "not_ready"
+		}
+	case err == errTimeout:
+		code = 504
+	case err == errTooBig:
+		code = 413
+	case err == errNoRoute:
+		code, kind = 404, "no_route"
+	case err == errNoSnap:
+		code, kind = 404, "no_road"
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	e := json.NewEncoder(w)
+	e.SetEscapeHTML(false)
+	e.Encode(errBody(code, kind, err.Error(), param, paramsFor(r), given))
+}
 func (sv *Server) fail(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	e := json.NewEncoder(w)
+	e.SetEscapeHTML(false)
+	e.Encode(errBody(code, "", msg, "", nil, nil))
 }
 func (sv *Server) send(w http.ResponseWriter, r *http.Request, c cached) {
 	sv.served.Add(1)
@@ -428,7 +470,7 @@ func (sv *Server) ql(p Params, r *http.Request) (any, error) {
 
 func (sv *Server) graphReady() error {
 	if sv.s.graph == nil {
-		return apiErr{503, "silniční síť se ještě připravuje, zkus to za chvíli"}
+		return apiErr{code: 503, msg: "silniční síť se ještě připravuje, zkus to za chvíli"}
 	}
 	return nil
 }
@@ -622,13 +664,19 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	}
 	withElev := p.Get("elevation") == "true"
 	if withElev && sv.s.dem == nil {
-		return nil, apiErr{503, "výšky se ještě stahují, zkus to za pár minut"}
+		return nil, apiErr{code: 503, msg: "výšky se ještě stahují, zkus to za pár minut"}
 	}
+	gpx := p.Get("format") == "gpx"
+	if f := p.Get("format"); f != "" && f != "json" && !gpx {
+		return nil, badParam("format", "format je json nebo gpx")
+	}
+	var lastGeom []Pt
 	build := func(o *RouteOpt) (x routeOut, ways map[int64]float64, err error) {
 		legs, geom, _, raw, err := sv.routeFor(pts, prof, p.Get("steps") != "false", o)
 		if err != nil {
 			return
 		}
+		lastGeom = geom
 		x.Legs, ways = legs, map[int64]float64{}
 		mix := map[string]map[string]float64{}
 		for i, l := range legs {
@@ -675,6 +723,9 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	best, ways, err := build(use)
 	if err != nil {
 		return nil, err
+	}
+	if gpx {
+		return rawBody{"application/gpx+xml; charset=utf-8", sv.s.routeGPX(pts, lastGeom, profName[prof], best)}, nil
 	}
 	out := map[string]any{"profile": profName[prof], "attribution": attribution, "distance_m": best.Distance, "duration_s": best.Duration, "arrive": best.Arrive, "legs": best.Legs}
 	if best.Geometry != nil {
@@ -739,7 +790,7 @@ func (s *Store) profile(geom []Pt) (out [][2]float64, up, down *float64) {
 }
 func (sv *Server) elevation(p Params, r *http.Request) (any, error) {
 	if sv.s.dem == nil {
-		return nil, apiErr{503, "výšky se ještě stahují, zkus to za pár minut"}
+		return nil, apiErr{code: 503, msg: "výšky se ještě stahují, zkus to za pár minut"}
 	}
 	pts, err := p.pts("points", 1, 2000)
 	if err != nil {
@@ -966,10 +1017,10 @@ func (sv *Server) along(p Params, r *http.Request) (any, error) {
 func needTags(p Params) ([]*Filter, error) {
 	fs, err := parseTags(p.Get("tags"))
 	if err != nil {
-		return nil, bad("%v", err)
+		return nil, badParam("tags", "%v", err)
 	}
 	if len(fs) == 0 {
-		return nil, bad("chybí tags, například amenity=cafe")
+		return nil, badParam("tags", "chybí tags, například amenity=cafe")
 	}
 	return fs, nil
 }
@@ -993,7 +1044,7 @@ func (sv *Server) search(prefix bool) handler {
 		}
 		q := p.Get("q")
 		if strings.TrimSpace(q) == "" || len(q) > 300 {
-			return nil, bad("chybí hledaný text q (nejvýš 300 znaků)")
+			return nil, badParam("q", "chybí hledaný text q (nejvýš 300 znaků)")
 		}
 		res := sv.s.search(q, o)
 		if res == nil {
@@ -1133,7 +1184,7 @@ func (sv *Server) object(p Params, r *http.Request) (any, error) {
 	}
 	o := q.get(t, id)
 	if o == nil {
-		return nil, apiErr{404, "objekt v datech není"}
+		return nil, apiErr{code: 404, msg: "objekt v datech není"}
 	}
 	return rawBody{"application/geo+json; charset=utf-8", feature(nil, o, true, q.member)}, nil
 }
@@ -1205,7 +1256,7 @@ func (sv *Server) history(p Params, r *http.Request) (any, error) {
 	case sv.upSlots <- struct{}{}:
 		defer func() { <-sv.upSlots }()
 	case <-time.After(5 * time.Second):
-		return nil, apiErr{503, "historie je právě vytížená, zkus to za chvíli"}
+		return nil, apiErr{code: 503, msg: "historie je právě vytížená, zkus to za chvíli"}
 	}
 	b, err := fetchOnce(fmt.Sprintf("https://api.openstreetmap.org/api/0.6/%s/%d/history.json", typeName[t], id))
 	var doc struct {
@@ -1252,7 +1303,7 @@ func (sv *Server) status(p Params, r *http.Request) (any, error) {
 		}
 	}
 	return map[string]any{"data_time": iso(s.time), "lag_s": time.Now().Unix() - s.time, "sequence": s.seq, "objects": s.seg.Meta.Objects, "nodes": s.seg.nodes.n, "live_changes": len(s.delta), "history_from": iso(s.seg0()), "history_entries": s.hist.n,
-		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "timetables": tinfo, "authors": s.users.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
+		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "timetables": tinfo, "authors": s.users.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "heap_live_mb": liveHeap() >> 20, "memory_limit_mb": memLimitMB(), "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
 }
 
 var reAsset = regexp.MustCompile(`"/assets/([a-z.]+)"`)
@@ -1297,6 +1348,8 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/qa", sv.api(4, true, true, sv.qa))
 	m.HandleFunc("/openapi.json", sv.api(1, true, false, openAPI))
 	m.HandleFunc("/v1/status", sv.api(.2, false, true, sv.status))
+	m.HandleFunc("/v1/health", sv.health)
+	m.HandleFunc("/v1/usage", sv.api(.2, false, false, sv.usage))
 	m.HandleFunc("/v1/stats", sv.api(1, true, true, sv.statsArea))
 	m.HandleFunc("/v1/stats/areas", sv.api(.4, true, true, sv.statsAreas))
 	m.HandleFunc("/v1/stats/rank", sv.api(2, true, true, sv.statsRank))
@@ -1349,6 +1402,7 @@ func (sv *Server) mux() http.Handler {
 	file("/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8")
 	file("/lib/greenapi.mjs", "lib/greenapi.mjs", "text/javascript; charset=utf-8")
 	file("/lib/greenapi.d.ts", "lib/greenapi.d.ts", "text/plain; charset=utf-8")
+	file("/lib/greenapi.py", "lib/greenapi.py", "text/x-python; charset=utf-8")
 	m.HandleFunc("GET /lib/greenapi.js", func(w http.ResponseWriter, r *http.Request) { // táž knihovna pro běžný <script>
 		b, _ := web.ReadFile("web/lib/greenapi.mjs")
 		b = bytes.ReplaceAll(bytes.Replace(b, []byte("export default GreenAPI;"), nil, 1), []byte("export class"), []byte("class"))
@@ -1397,7 +1451,7 @@ func (sv *Server) mux() http.Handler {
 func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	s, err := openStore(data)
 	must(err)
-	sv := &Server{s: s, slots: make(chan struct{}, 2*runtime.GOMAXPROCS(0)+2), perMin: perMin, upSlots: make(chan struct{}, 2), started: time.Now()}
+	sv := &Server{s: s, slots: make(chan struct{}, 2*runtime.GOMAXPROCS(0)+2), perMin: perMin, upSlots: make(chan struct{}, 2), started: time.Now(), keys: openKeys(data)}
 	handover := os.Getenv("HANDOVER") != ""
 	load := func() {
 		s.openGraph()
@@ -1421,6 +1475,7 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 			s.keepStats()
 		}()
 	}
+	go s.keepQuick()
 	if follow {
 		go s.follow(compactAt)
 	}
@@ -1431,6 +1486,9 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	go s.keepTransit()
 	go func() {
 		for range time.Tick(10 * time.Minute) {
+			if !s.paused.Load() {
+				sv.keys.save(data)
+			}
 			sv.limits.Range(func(k, v any) bool {
 				b := v.(*bucket)
 				b.mu.Lock()
@@ -1463,11 +1521,17 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 			case syscall.SIGUSR1:
 				s.pause()
 				handed.Store(true)
+				sv.keys.save(data)
+				shrinkMemory() // nástupce potřebuje paměť na načtení, tento proces už jen dosluhuje
 				tell("paused")
 			case syscall.SIGUSR2:
 				s.paused.Store(false)
 				handed.Store(false)
+				restoreMemory()
 			default: // dokončí rozpracované odpovědi
+				if !handed.Load() {
+					sv.keys.save(data)
+				}
 				draining.Store(true) // nová spojení bere nástupce, stávající klienti dostanou Connection: close
 				ln.Close()
 				if handed.Load() {

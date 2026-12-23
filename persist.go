@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"io"
 	"log"
 	"os"
@@ -32,16 +34,52 @@ var srcCustom []byte
 //go:embed stats.go
 var srcStats []byte
 
-func graphVersion(dem bool) string {
+func graphSrc() [][]byte {
 	i := bytes.Index(srcCustom, []byte("type RouteOpt struct")) // vlastnosti cest jsou před ním, hledání samotné síť nemění
-	v := version(srcProfile, srcGraph, srcCustom[:max(i, 0)])
+	return [][]byte{srcProfile, srcGraph, srcCustom[:max(i, 0)]}
+}
+func graphVersion(dem bool) string {
+	v := version(graphSrc()...)
 	if dem {
 		v += "-dem"
 	}
 	return v
 }
 func statsVersion() string { return version(srcStats) }
+
+// graphOK a statsOK přijmou i otisk ze starší verze programu, která hashovala soubory
+// i s komentáři. Ten sedí jen při bajtově stejném zdroji, takže data jsou platná.
+func graphOK(v string, dem bool) bool {
+	old := rawVersion(graphSrc()...)
+	if dem {
+		old += "-dem"
+	}
+	return v == graphVersion(dem) || v == old
+}
+func statsOK(v string) bool { return v == statsVersion() || v == rawVersion(srcStats) }
+
+// version je otisk kódu bez komentářů a mezer. Úprava komentáře nebo formátování
+// tak nevynutí stavbu sítě ani přepočet statistik, změna kódu ano.
 func version(src ...[]byte) string {
+	h := sha256.New()
+	for _, b := range src {
+		var sc scanner.Scanner
+		fs := token.NewFileSet()
+		sc.Init(fs.AddFile("", -1, len(b)), b, nil, 0)
+		for {
+			_, tok, lit := sc.Scan()
+			if tok == token.EOF {
+				break
+			}
+			if tok == token.SEMICOLON {
+				continue // středníky doplňuje formátování podle zalomení řádků
+			}
+			fmt.Fprintf(h, "%d %s\x00", tok, lit)
+		}
+	}
+	return "t" + fmt.Sprintf("%x", h.Sum(nil))[:15]
+}
+func rawVersion(src ...[]byte) string {
 	h := sha256.New()
 	for _, b := range src {
 		h.Write(b)
@@ -164,7 +202,7 @@ func loadNet(path string, dem bool) (n *Net, seq int64, err error) {
 	if err = json.NewDecoder(io.NewSectionReader(bytesAt(b[:headSize]), 0, headSize)).Decode(&h); err != nil {
 		return nil, 0, err
 	}
-	if h.Version != graphVersion(dem) {
+	if !graphOK(h.Version, dem) {
 		return nil, 0, errors.New("uložená síť je z jiné verze programu")
 	}
 	at := func(p uint64) *reader8 { return &reader8{b, p} }
@@ -331,7 +369,7 @@ func (s *Store) loadStats(path string) error {
 	if err = gob.NewDecoder(bufio.NewReaderSize(o, 1<<20)).Decode(&f); err != nil {
 		return err
 	}
-	if f.Version != statsVersion() {
+	if !statsOK(f.Version) {
 		return errors.New("uložené statistiky jsou z jiné verze programu")
 	}
 	s.wm.Lock()

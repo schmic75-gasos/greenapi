@@ -48,7 +48,7 @@ func (sv *Server) tt() (*Transit, error) {
 	if t := sv.s.transit.Load(); t != nil {
 		return t, nil
 	}
-	return nil, apiErr{503, "jízdní řády se ještě připravují, zkus to za pár minut"}
+	return nil, apiErr{code: 503, msg: "jízdní řády se ještě připravují, zkus to za pár minut"}
 }
 func deg(p Pt) (float64, float64) { return float64(p.Lat) / 1e7, float64(p.Lon) / 1e7 }
 func (t *Transit) place(i uint32) tPlace {
@@ -439,7 +439,7 @@ func (sv *Server) departures(p Params, r *http.Request) (any, error) {
 			x, _ := t.groupInfo(t.group(uint32(id)))
 			groups = []tStopOut{x}
 		} else if groups = t.find(p.Get("stop"), 1); groups == nil {
-			return nil, apiErr{404, "zastávku „" + p.Get("stop") + "“ neznám"}
+			return nil, apiErr{code: 404, msg: "zastávku „" + p.Get("stop") + "“ neznám"}
 		} else {
 			groups = t.twins(groups[0].ID)
 		}
@@ -453,7 +453,7 @@ func (sv *Server) departures(p Params, r *http.Request) (any, error) {
 			return nil, err
 		}
 		if groups = t.around(at, rad, 8); groups == nil {
-			return nil, apiErr{404, "v okolí není žádná zastávka, zkus větší radius"}
+			return nil, apiErr{code: 404, msg: "v okolí není žádná zastávka, zkus větší radius"}
 		}
 	}
 	type dep struct {

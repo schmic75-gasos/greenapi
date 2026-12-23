@@ -11,9 +11,9 @@ export interface RouteOptions {
 export interface Step { turn: string; name: string; distance_m: number; duration_s: number; lat: number; lon: number }
 export interface Route { profile: string; distance_m: number; duration_s: number; arrive: string; legs: { distance_m: number; duration_s: number; steps?: Step[] }[]; geometry?: any; climb_m?: number; descent_m?: number; elevation?: [number, number][]; composition_m?: Record<string, Record<string, number>>; alternatives?: Route[]; order?: number[] }
 export interface Change { time: string; action: 'create' | 'modify' | 'delete' | 'geometry'; type: string; id: number; lat: number; lon: number; name?: string; kind?: string; user?: string; changeset?: number; tags_changed?: Record<string, [string | null, string | null]> }
-export class GreenError extends Error { status: number; retryAfter?: number }
+export class GreenError extends Error { status: number; retryAfter?: number; code?: string; param?: string; hint?: string }
 export class GreenAPI {
-  constructor(options?: { base?: string; retries?: number; timeout?: number; fetch?: typeof fetch });
+  constructor(options?: { base?: string; retries?: number; timeout?: number; fetch?: typeof fetch; key?: string });
   base: string;
   call<T = any>(path: string, params?: Params, options?: CallOptions): Promise<T>;
   ask(q: string, o?: Params, x?: CallOptions): Promise<{ understood: string; used: any; results: Place[] }>;
@@ -27,6 +27,8 @@ export class GreenAPI {
   watch(o: Record<string, any>, onChange: (c: Change) => void, options?: { interval?: number; onError?(e: unknown): void }): () => void;
   stats(area?: string | number, x?: CallOptions): Promise<any>; rank(metric: string, o?: Params, x?: CallOptions): Promise<any[]>; quality(area?: string | number, x?: CallOptions): Promise<any>; weekly(o?: Params, x?: CallOptions): Promise<any>;
   tag(key: string, value?: string, o?: Params, x?: CallOptions): Promise<any>; status(x?: CallOptions): Promise<any>;
+  usage(o?: { days?: number }, x?: CallOptions): Promise<{ key: string | null; per_min: number; days?: Record<string, { requests: number; cost: number; limited: number }> }>;
+  gpx(points: LatLon[] | string, o?: RouteOptions, x?: CallOptions): Promise<string>;
   embed(target: string | Element, what?: Record<string, any> & { view?: [number, number, number] }, options?: { height?: number | string }): HTMLIFrameElement;
 }
 export default GreenAPI;
