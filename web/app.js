@@ -24,13 +24,14 @@ const coords = t => { const m = t.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?
 const find = async t => { if (!t.trim()) throw Error('Doplň místo.'); const c = coords(t); if (c) return c; const m = map.getCenter(), r = await api('/v1/search', { q: t, limit: 1, lat: m.lat, lon: m.lng }); if (!r.results.length) throw Error(`Místo „${t}“ jsem nenašel.`); return [r.results[0].lat, r.results[0].lon]; };
 
 /* Detail objektu s historií a odkazy na úpravu */
+const WHEEL = { yes: 'bezbariérové', limited: 'částečně', no: 'ne', designated: 'upravené pro vozíky' };
 async function detail(type, id) {
   const box = $('detail'); $('res').hidden = false; box.replaceChildren(el('p', { class: 'hint' }, 'Načítám objekt…'));
   try {
     const f = await api(`/v1/object/${type}/${id}`); spot.clearLayers(); const g = L.geoJSON(f, { style: { color: '#f47230', weight: 5 }, pointToLayer: (_, p) => L.circleMarker(p, { radius: 12, color: '#f47230', weight: 4, fill: false }) }).addTo(spot), b = g.getBounds(); if (b.isValid() && !map.getBounds().contains(b)) map.fitBounds(b, { maxZoom: 18, padding: [40, 40] });
     const c = b.getCenter(), t = f.properties, hist = el('div'), ext = (h, n) => el('a', { class: 'btn', style: 'display:inline-flex;align-items:center;text-decoration:none', href: h, target: '_blank', rel: 'noopener' }, n);
     box.replaceChildren(el('h3', {}, t.name || `${type}/${id}`), el('p', { class: 'hint' }, f.meta.version ? `${type}/${id}, verze ${f.meta.version}, upraveno ${new Date(f.meta.timestamp).toLocaleDateString('cs')}${f.meta.user ? ', ' + f.meta.user : ''}` : `${type}/${id}`),
-      el('table', { class: 'kv' }, ...Object.entries(t).map(([k, v]) => el('tr', {}, el('td', {}, el('a', { href: '/tagy?key=' + encodeURIComponent(k) }, k)), el('td', {}, /^https?:\/\//.test(v) ? el('a', { href: v, target: '_blank', rel: 'noopener nofollow' }, v) : v)))),
+      el('table', { class: 'kv' }, ...Object.entries(t).map(([k, v]) => el('tr', {}, el('td', {}, el('a', { href: '/tagy?key=' + encodeURIComponent(k) }, k)), el('td', {}, /^https?:\/\//.test(v) ? el('a', { href: v, target: '_blank', rel: 'noopener nofollow' }, v) : /wheelchair$/.test(k) && WHEEL[v] ? `${v} (${WHEEL[v]})` : v)))),
       el('div', { class: 'row', style: 'margin:10px 0' }, ext(`https://www.openstreetmap.org/edit?editor=id&${type}=${id}#map=19/${c.lat}/${c.lng}`, 'Upravit v iD'), ext(`https://www.openstreetmap.org/${type}/${id}`, 'OSM.org'), exportMenu(() => ({ name: `${type}-${id}`, features: [f] })),
         el('button', { class: 'btn', type: 'button', onclick: async () => { try { const d = .001; await fetch(`http://127.0.0.1:8111/load_and_zoom?left=${c.lng - d}&right=${c.lng + d}&top=${c.lat + d}&bottom=${c.lat - d}&select=${type}${id}`, { mode: 'no-cors' }); } catch { say('JOSM neběží, nebo nemá zapnuté dálkové ovládání.', true); } } }, 'JOSM'),
         el('button', { class: 'btn', type: 'button', onclick: () => { $('to').value = `${c.lat.toFixed(5)},${c.lng.toFixed(5)}`; open(1); } }, 'Trasa sem'),
