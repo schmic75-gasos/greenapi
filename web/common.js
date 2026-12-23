@@ -104,25 +104,33 @@ function loadGreenMap() {
   }
   return greenmapLibs;
 }
+// GreenMap je hlavní podklad. OSM Carto se ukáže, když GreenMap do 6 s nenaběhne nebo za provozu
+// opakovaně selhává, a jde ho vybrat ručně. Ruční volba platí jen v této kartě, příště je zase GreenMap.
 function tiles(map) {
   const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'tiles', attribution: OSM_ATTR });
-  const want = localStorage.getItem('podklad') || 'greenmap';
-  osm.addTo(map); // hned je co vidět, GreenMap ho nahradí, až se načte
+  localStorage.removeItem('podklad'); // dřívější trvalá volba
+  const manual = sessionStorage.getItem('podklad') === 'osm';
+  const fallback = () => { if (!map.hasLayer(osm) && !(tiles.gm && map.hasLayer(tiles.gm))) osm.addTo(map); };
+  const timer = setTimeout(fallback, manual ? 0 : 6000);
   loadGreenMap().then(() => {
-    const gm = L.maplibreGL({ style: GreenMap.style({ base: GREENMAP }), attribution: '<a href="' + GREENMAP + '">GreenMap</a> · ' + OSM_ATTR + ' · výšky © <a href="https://mapterhorn.com/attribution">Mapterhorn</a>' });
-    const ctl = L.control.layers({ GreenMap: gm, 'OSM Carto': osm }, null, { position: 'bottomright' }).addTo(map);
+    const gm = tiles.gm = L.maplibreGL({ style: GreenMap.style({ base: GREENMAP }), attribution: '<a href="' + GREENMAP + '">GreenMap</a> · ' + OSM_ATTR + ' · výšky © <a href="https://mapterhorn.com/attribution">Mapterhorn</a>' });
+    tiles.control = L.control.layers({ GreenMap: gm, 'OSM Carto': osm }, null, { position: 'bottomright' }).addTo(map);
     let ready = false;
     gm.on('add', () => {
       gm.getContainer().classList.add('tiles');
       const m = gm.getMaplibreMap();
-      if (!ready) { ready = true; GreenMap.setup(m); m.on('style.load', () => GreenMap.setup(m)); }
-      let fails = 0; // dlaždice GreenMap opakovaně selhávají: zpátky na OSM Carto
-      m.on('error', e => { if (e.sourceId === 'gm' && ++fails === 6) { map.removeLayer(gm); osm.addTo(map); } });
+      if (!ready) {
+        ready = true;
+        GreenMap.setup(m);
+        m.on('style.load', () => GreenMap.setup(m));
+        let fails = 0; // dlaždice GreenMap opakovaně selhávají: záloha OSM Carto
+        m.on('error', e => { if (e.sourceId === 'gm' && ++fails === 6 && map.hasLayer(gm)) { map.removeLayer(gm); osm.addTo(map); } });
+        m.on('data', e => { if (e.sourceId === 'gm' && e.tile) fails = 0; });
+      }
     });
-    map.on('baselayerchange', e => localStorage.setItem('podklad', e.layer === gm ? 'greenmap' : 'osm'));
-    if (want === 'greenmap') { gm.addTo(map); map.removeLayer(osm); }
-    tiles.control = ctl;
-  }).catch(() => {}); // GreenMap nedostupná: zůstává OSM Carto
+    map.on('baselayerchange', e => sessionStorage.setItem('podklad', e.layer === gm ? 'greenmap' : 'osm'));
+    if (!manual) { clearTimeout(timer); gm.addTo(map); if (map.hasLayer(osm)) map.removeLayer(osm); }
+  }).catch(() => { clearTimeout(timer); fallback(); });
   return osm;
 }
 
