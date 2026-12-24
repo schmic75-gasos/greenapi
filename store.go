@@ -701,7 +701,8 @@ func (s *Store) poly(o *Obj) *Poly {
 func (s *Store) lock() {
 	s.waiting.Store(true)
 	defer s.waiting.Store(false)
-	for i := 0; i < 20000; i++ {
+	// Dlouhý dotaz (až 180 s) drží čtení. Kdyby zápis čekal přes Lock, zablokoval by i všechny nové čtenáře.
+	for end := time.Now().Add(4 * time.Minute); time.Now().Before(end); {
 		if s.mu.TryLock() {
 			return
 		}

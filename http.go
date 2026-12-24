@@ -51,6 +51,7 @@ type Server struct {
 	keys     *keyRing
 	root     http.Handler // celé API, volá ho i MCP
 	asks     askCache
+	heavy    chan struct{} // dlouhé dotazy Overpass
 
 	started time.Time
 }
@@ -426,7 +427,18 @@ func (sv *Server) ql(p Params, r *http.Request) (any, error) {
 	s := sv.s
 	buf := &limitBuf{}
 	w := bufio.NewWriterSize(buf, 1<<16)
-	q, err := s.runQL(src, 25*time.Second, 400000, func(q *Query) (Writer, error) {
+	// dlouhé dotazy ([timeout:N] nad výchozí limit) běží nejvýš dva naráz, ať nezahltí server
+	if m := reQLTimeout.FindStringSubmatch(src); m != nil {
+		if n, _ := strconv.Atoi(m[1]); n > 60 {
+			select {
+			case sv.heavy <- struct{}{}:
+				defer func() { <-sv.heavy }()
+			case <-time.After(10 * time.Second):
+				return nil, apiErr{code: 503, msg: "teď už běží jiné dlouhé dotazy, zkus to za chvíli", kind: "busy"}
+			}
+		}
+	}
+	q, err := s.runQL(src, 60*time.Second, 400000, func(q *Query) (Writer, error) {
 		ts := iso(s.time)
 		if q.past != nil {
 			ts = iso(q.pastTime)
@@ -455,6 +467,9 @@ func (sv *Server) ql(p Params, r *http.Request) (any, error) {
 		j := &jsonWriter{w: w}
 		return j, nil
 	})
+	if err == errTimeout && !q.timeoutSet {
+		return nil, apiErr{code: 504, msg: "dotaz nestihl výchozí limit 60 s, prodluž ho na začátku dotazu, třeba [timeout:180]", kind: "timeout"}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1364,6 +1379,7 @@ func (sv *Server) status(p Params, r *http.Request) (any, error) {
 		"routing": s.graph != nil, "stats": s.stats.Load() != nil, "timetables": tinfo, "authors": s.users.Load() != nil, "update": upd, "heap_mb": m.HeapInuse >> 20, "heap_live_mb": liveHeap() >> 20, "memory_limit_mb": memLimitMB(), "segment_mb": disk >> 20, "requests": sv.served.Load(), "uptime_s": int(time.Since(sv.started).Seconds()), "attribution": attribution}, nil
 }
 
+var reQLTimeout = regexp.MustCompile(`\[timeout:\s*(\d+)\s*\]`)
 var reAsset = regexp.MustCompile(`"/assets/([a-z.]+)"`)
 
 func assetHash(f string) string {
@@ -1511,7 +1527,7 @@ func (sv *Server) mux() http.Handler {
 func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	s, err := openStore(data)
 	must(err)
-	sv := &Server{s: s, slots: make(chan struct{}, 2*runtime.GOMAXPROCS(0)+2), perMin: perMin, upSlots: make(chan struct{}, 2), started: time.Now(), keys: openKeys(data)}
+	sv := &Server{s: s, slots: make(chan struct{}, 2*runtime.GOMAXPROCS(0)+2), perMin: perMin, upSlots: make(chan struct{}, 2), heavy: make(chan struct{}, 2), started: time.Now(), keys: openKeys(data)}
 	handover := os.Getenv("HANDOVER") != ""
 	load := func() {
 		s.openGraph()
@@ -1563,7 +1579,7 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 		}
 	}()
 	sv.root = sv.mux()
-	h := &http.Server{Addr: addr, Handler: sv.root, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
+	h := &http.Server{Addr: addr, Handler: sv.root, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 200 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 	log.Printf("GreenAPI běží na %s, data k %s", addr, iso(s.time))
 	ln, err := listen(addr)
 	must(err)

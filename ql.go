@@ -16,28 +16,32 @@ import (
 const AREA uint8 = 3
 const areaRel, areaWay = 3600000000, 2400000000
 
+// qlMaxTimeout: nejdelší povolený čas dotazu nastavený přes [timeout:N]
+const qlMaxTimeout = 180 * time.Second
+
 type Set map[uint64]*Obj
 type Query struct {
-	s        *Store
-	nc       *NodeCursor
-	sets     map[string]Set
-	out      Writer
-	deadline time.Time
-	maxObj   int
-	bbox     *Box
-	past     map[uint64]*Obj
-	pastTime int64
-	format   string
-	csv      []string
-	csvHead  bool
-	csvSep   string
-	src      string
-	p        int
-	examined int
-	cur      *Obj
-	vals     map[string]string // hodnota skupiny ve for
-	made     int64
-	diff     *diffRun
+	s          *Store
+	nc         *NodeCursor
+	sets       map[string]Set
+	out        Writer
+	deadline   time.Time
+	maxObj     int
+	bbox       *Box
+	past       map[uint64]*Obj
+	pastTime   int64
+	format     string
+	csv        []string
+	csvHead    bool
+	csvSep     string
+	src        string
+	p          int
+	examined   int
+	timeoutSet bool // dotaz si sám nastavil [timeout:…]
+	cur        *Obj
+	vals       map[string]string // hodnota skupiny ve for
+	made       int64
+	diff       *diffRun
 }
 type Writer interface {
 	Obj(o *Obj, mode OutMode, q *Query)
@@ -269,10 +273,11 @@ func (s *Store) runQL(src string, limit time.Duration, maxObj int, open func(q *
 				}
 				q.need(")")
 			}
-		case "timeout":
+		case "timeout": // jako Overpass: nejvýš 180 s, výchozí limit platí bez nastavení
 			q.need(":")
-			if d := time.Duration(q.int()) * time.Second; d > 0 && d < limit {
-				q.deadline = time.Now().Add(d)
+			if d := time.Duration(q.int()) * time.Second; d > 0 {
+				q.deadline = time.Now().Add(min(d, max(limit, qlMaxTimeout)))
+				q.timeoutSet = true
 			}
 		case "maxsize":
 			q.need(":")

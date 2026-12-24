@@ -926,7 +926,7 @@
   "group": "Dotazy a objekty",
   "path": "/v1/query",
   "title": "Overpass QL",
-  "desc": "Dotaz v jazyce Overpass QL, metodou GET i POST. Formát určuje nastavení [out:…]. Přehled jazyka je níže na stránce.",
+  "desc": "Dotaz v jazyce Overpass QL, metodou GET i POST. Formát určuje nastavení [out:…]. Přehled jazyka je níže na stránce. Výchozí limit je 60 s, delší dotaz si nastaví [timeout:N] na začátku, nejvýš 180 s (dlouhé dotazy běží nejvýš dva naráz).",
   "cost": 2,
   "params": [
    [
