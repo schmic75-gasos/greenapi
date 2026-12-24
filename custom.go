@@ -253,6 +253,7 @@ func (p Params) routeOpts(prof int) (o *RouteOpt, err error) {
 		pr.apply(o)
 		o.active = true
 	}
+	pre := *o // rozměry a rychlost z profilu platí, pokud je parametry nepřepíšou
 	flags := func(k string, m map[string]uint32, to *uint32) {
 		for _, v := range strings.Split(p.Get(k), ",") {
 			if v = strings.TrimSpace(v); v == "" {
@@ -287,6 +288,14 @@ func (p Params) routeOpts(prof int) (o *RouteOpt, err error) {
 	o.weight, o.axle = dim("weight", 100, 2), dim("axle_load", 40, 2)
 	if o.maxSpeed = num("max_speed", 3, 200); err != nil {
 		return
+	}
+	for _, x := range []struct{ v, d *uint8 }{{&o.height, &pre.height}, {&o.width, &pre.width}, {&o.length, &pre.length}, {&o.weight, &pre.weight}, {&o.axle, &pre.axle}} {
+		if *x.v == 0 {
+			*x.v = *x.d
+		}
+	}
+	if o.maxSpeed == 0 {
+		o.maxSpeed = pre.maxSpeed
 	}
 	if v := num("sac_max", 1, 6); v > 0 {
 		if prof != FOOT {

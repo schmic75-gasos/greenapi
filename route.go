@@ -441,8 +441,15 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 		}
 	}
 	secs := func(o *Obj, m float64, sp uint8, up, down uint8) float64 {
-		if opt == nil {
-			return m * 3.6 / float64(max(sp, 1))
+		if opt == nil { // stoupání jako ve vlastním nastavení: pěšky hodina na 600 m, na kole podle výkonu
+			t := m * 3.6 / float64(max(sp, 1))
+			switch prof {
+			case FOOT:
+				t += float64(up) * 6
+			case BIKE:
+				t += float64(up) * 8
+			}
+			return t
 		}
 		at := wayAttr(o)
 		_, ms := opt.price(max(sp, 1), uint32(m*10), &at, 0, up, down)
