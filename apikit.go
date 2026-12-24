@@ -118,7 +118,7 @@ func paramHint(known, given []string) string {
 }
 
 // Parametry, které nejsou v popisu jednotlivých adres, ale server je zná všude.
-var ignoredParam = map[string]bool{"key": true, "api_key": true, "format": true, "callback": true, "_": true}
+var ignoredParam = map[string]bool{"api_key": true, "format": true, "callback": true, "_": true}
 
 // ---- Přezdívky parametrů: obvyklé názvy z jiných API se přepíšou na naše.
 func applyAliases(path string, p Params) {
@@ -316,7 +316,8 @@ func (kr *keyRing) report(name string, days int) map[string]keyUse {
 	return out
 }
 
-// requestKey najde klíč v hlavičce X-API-Key, v Authorization: Bearer nebo v parametru key.
+// requestKey najde klíč v hlavičce X-API-Key, v Authorization: Bearer nebo v parametru api_key.
+// Parametr key ne: ten v taginfo a /v1/tags/info znamená klíč OSM.
 func requestKey(r *http.Request, p Params) string {
 	if v := r.Header.Get("X-API-Key"); v != "" {
 		return strings.TrimSpace(v)
@@ -324,12 +325,7 @@ func requestKey(r *http.Request, p Params) string {
 	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		return strings.TrimSpace(v)
 	}
-	for _, k := range []string{"key", "api_key"} {
-		if v := p.Get(k); v != "" {
-			return v
-		}
-	}
-	return ""
+	return p.Get("api_key")
 }
 
 // keyCommand: greenapi key add|list|disable|enable|remove složka [jméno] [limit za minutu]

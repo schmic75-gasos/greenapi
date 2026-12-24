@@ -228,7 +228,6 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 			}
 			id, per, keyName = "key:"+ak.Name, ak.PerMin, ak.Name
 		}
-		p.Del("key")
 		p.Del("api_key")
 		applyAliases(r.URL.Path, p)
 		for k := range p.Values {

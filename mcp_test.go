@@ -77,3 +77,14 @@ func TestMCP(t *testing.T) {
 		t.Errorf("neznámá metoda: %v", r)
 	}
 }
+
+// Parametr key je v taginfo a /v1/tags/info klíč OSM, ne API klíč
+func TestKeyParamIsOSMKey(t *testing.T) {
+	r := httptest.NewRequest("GET", "/v1/tags/info?key=surface", nil)
+	if k := requestKey(r, Params{query("key=surface")}); k != "" {
+		t.Errorf("key=surface se nemá brát jako API klíč, vyšlo %q", k)
+	}
+	if k := requestKey(r, Params{query("api_key=g_x")}); k != "g_x" {
+		t.Errorf("api_key se má brát jako API klíč, vyšlo %q", k)
+	}
+}
