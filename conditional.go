@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -244,7 +245,18 @@ func (s *Store) buildCond() {
 		}
 		return true
 	})
+	// cesty značených turistických tras (parametr marked=true)
+	marked := map[int64]bool{}
+	s.Scan(&Scan{Types: 1 << REL, Filters: []*Filter{{K: "type", Op: "=", V: "route"}, {K: "route", Op: "~", V: "^(hiking|foot|walking)$"}}}, func(h *Hit) bool {
+		for _, m := range h.Obj().Mem {
+			if m.T == WAY {
+				marked[m.ID] = true
+			}
+		}
+		return true
+	})
 	s.mu.RUnlock()
+	markedSet.Store(&marked)
 	s.cond.Store(ci)
 	n := 0
 	for _, l := range ci.turns {
@@ -437,4 +449,11 @@ func (o *RouteOpt) vehicle() Vehicle {
 		v.Axle = float64(o.axle) / 2
 	}
 	return v
+}
+
+var markedSet atomic.Pointer[map[int64]bool]
+
+func markedWay(id int64) bool {
+	m := markedSet.Load()
+	return m != nil && (*m)[id]
 }

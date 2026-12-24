@@ -212,7 +212,7 @@
   "group": "Trasy",
   "path": "/v1/route",
   "title": "Trasa",
-  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Místo points jde poslat from, to a případně via. Zohlední i časová omezení podle toho, kdy se kudy pojede; použitá vrátí v poli conditional.",
+  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Místo points jde poslat from, to a případně via. Zohlední i časová omezení podle toho, kdy se kudy pojede; použitá vrátí v poli conditional. Pěší trasa zpomaluje podle obtížnosti stezky (sac_scale), viditelnosti cesty (trail_visibility) a povrchu, kolo podle mtb:scale. Lodě jezdí po řekách a kanálech (po proudu rychleji, jezy se přenášejí, vrací obstacles), běžky po stopách piste:type=nordic.",
   "cost": 1,
   "params": [
    [
@@ -226,8 +226,8 @@
     "profile",
     "text",
     "car",
-    "car, bike nebo foot",
-    "bike"
+    "Profil, seznam je na /v1/profiles. Pěšky: foot, walk, stroller, wheelchair, running, mountain_hiking, via_ferrata, snowshoe. Kolo: bike, road_bike, gravel, mtb, ebike, cargo_bike, kids_bike, escooter. Auto: car, motorcycle, van, camper, bus, truck_light, truck. Voda: canoe, motorboat. Sníh: nordic_ski",
+    "stroller"
    ],
    [
     "geometry",
@@ -276,6 +276,27 @@
     "číslo",
     "0",
     "0 až 10, jak moc se vyhýbat stoupání",
+    ""
+   ],
+   [
+    "sac_max",
+    "celé číslo",
+    "",
+    "Nejvyšší obtížnost stezek pro pěší (sac_scale 1 až 6: 1 turistika, 2 horská, 3 náročná horská, 4 vysokohorská…)",
+    ""
+   ],
+   [
+    "mtb_max",
+    "celé číslo",
+    "",
+    "Nejvyšší obtížnost pro kolo podle mtb:scale (0 až 6)",
+    ""
+   ],
+   [
+    "marked",
+    "ano/ne",
+    "false",
+    "true dá přednost značeným turistickým trasám",
     ""
    ],
    [
@@ -420,6 +441,16 @@
    ]
   ],
   "example": "/v1/route?points=49.7475,13.3776;49.4405,12.9305&profile=bike&avoid=main,unpaved&details=true&geometry=none&steps=false",
+  "type": ""
+ },
+ {
+  "group": "Trasy",
+  "path": "/v1/profiles",
+  "title": "Profily tras",
+  "desc": "Všechny profily pro /v1/route s českým popisem a skupinou (Pěšky, Kolo, Auto, Na vodě, Na sněhu) a základem, na kterém stojí.",
+  "cost": 0.1,
+  "params": [],
+  "example": "/v1/profiles",
   "type": ""
  },
  {

@@ -148,7 +148,10 @@ func (p Params) profile() (int, error) {
 	if i := slices.Index(profName, v); i >= 0 {
 		return i, nil
 	}
-	return 0, badParam("profile", "profile je car, bike nebo foot")
+	if pr := presetOf(v); pr != nil {
+		return pr.Base, nil
+	}
+	return 0, badParam("profile", "profile je jeden z: %s", profileNames())
 }
 func (p Params) keep() (func(*Obj) bool, error) {
 	v := p.Get("open")
@@ -674,6 +677,9 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	if f := p.Get("format"); f != "" && f != "json" && !gpx {
 		return nil, badParam("format", "format je json nebo gpx")
 	}
+	if pr := presetOf(p.Get("profile")); pr != nil && pr.Special != "" { // lodě a běžky: vlastní síť
+		return sv.altRoute(p, pts, pr, depart, gf, gpx, withElev)
+	}
 	var lastGeom []Pt
 	var lastRaw []*Leg
 	build := func(o *RouteOpt) (x routeOut, ways map[int64]float64, err error) {
@@ -767,7 +773,11 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	if gpx {
 		return rawBody{"application/gpx+xml; charset=utf-8", sv.s.routeGPX(pts, lastGeom, profName[prof], best)}, nil
 	}
-	out := map[string]any{"profile": profName[prof], "attribution": attribution, "distance_m": best.Distance, "duration_s": best.Duration, "arrive": best.Arrive, "legs": best.Legs}
+	pname := profName[prof]
+	if presetOf(p.Get("profile")) != nil {
+		pname = p.Get("profile")
+	}
+	out := map[string]any{"profile": pname, "attribution": attribution, "distance_m": best.Distance, "duration_s": best.Duration, "arrive": best.Arrive, "legs": best.Legs}
 	if best.Geometry != nil {
 		out["geometry"] = best.Geometry
 	}
@@ -1380,6 +1390,7 @@ func (sv *Server) mux() http.Handler {
 	m.HandleFunc("/v1/reverse", sv.api(1, true, true, sv.reverse))
 	m.HandleFunc("/v1/near", sv.api(1, true, true, sv.near))
 	m.HandleFunc("/v1/route", sv.api(1, true, true, sv.route))
+	m.HandleFunc("/v1/profiles", sv.api(.1, true, false, sv.profilesAPI))
 	m.HandleFunc("/v1/transit", sv.api(3, true, true, sv.transitPlan))
 	m.HandleFunc("/v1/departures", sv.api(1, true, true, sv.departures))
 	m.HandleFunc("/v1/stops", sv.api(.5, true, true, sv.transitStops))
@@ -1526,6 +1537,7 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 	}
 	go s.keepQuick()
 	go s.keepCond()
+	go s.keepAlt()
 	if follow {
 		go s.follow(compactAt)
 	}

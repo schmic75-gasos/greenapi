@@ -46,6 +46,7 @@ type WayAttr struct {
 	Flags                        uint32
 	Height, Width, Weight, Axle  uint8 // v decimetrech a půltunách, 0 = bez omezení
 	Length, Class, Smooth, Lanes uint8
+	SAC, Vis, MTB, Inc           uint8 // obtížnost stezky, viditelnost, mtb:scale (1 = 0), sklon v % (0 = neuvedeno)
 }
 type Cell struct {
 	v []uint32

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -104,17 +105,20 @@ func waySpeeds(o *Obj) (f, b Speeds) {
 		case "ground", "dirt", "grass", "mud", "sand", "pebblestone", "cobblestone", "unhewn_cobblestone":
 			s = min(s, 9)
 		}
+		// obtížnost pro horská kola: běžné kolo technické pasáže skoro nevyjede
+		switch mtbScale(o) {
+		case 2:
+			s = min(s, 5)
+		case 3:
+			s = min(s, 3)
+		case 4, 5, 6:
+			s = min(s, 1)
+		}
 		f[BIKE], b[BIKE] = s, s
 	}
-	// pěšky
+	// pěšky: rychlost podle obtížnosti stezky, viditelnosti a povrchu
 	if no, _ := footNo[h]; !no && acc("foot") >= 0 || o.Get("foot") == "yes" || o.Get("foot") == "designated" {
-		s = 5
-		if h == "steps" {
-			s = 3
-		}
-		if (h == "primary" || h == "secondary") && o.Get("sidewalk") == "" {
-			s = 4
-		}
+		s = footSpeed(o, h)
 		f[FOOT], b[FOOT] = s, s
 	}
 	ow := o.Get("oneway")
@@ -133,6 +137,65 @@ func waySpeeds(o *Obj) (f, b Speeds) {
 	}
 	return
 }
+
+// Obtížnost turistických stezek (sac_scale) a viditelnost cesty (trail_visibility) jako pořadí od 1
+var sacRank = map[string]uint8{"hiking": 1, "mountain_hiking": 2, "demanding_mountain_hiking": 3, "alpine_hiking": 4, "demanding_alpine_hiking": 5, "difficult_alpine_hiking": 6}
+var visRank = map[string]uint8{"excellent": 1, "good": 2, "intermediate": 3, "bad": 4, "horrible": 5, "no": 6}
+
+func mtbScale(o *Obj) uint8 {
+	v := strings.TrimRight(o.Get("mtb:scale"), "+-")
+	if len(v) == 1 && v[0] >= '0' && v[0] <= '6' {
+		return v[0] - '0' + 1 // 0 = neuvedeno, 1 = mtb:scale 0 …
+	}
+	return 0
+}
+
+// footSpeed: rychlost chůze v km/h. Náročná, špatně viditelná nebo rozbitá stezka zpomaluje,
+// ferrata a horolezecké úseky jsou pro běžného chodce skoro neprůchodné (projdou je profily ferrata a vysokohorská turistika).
+func footSpeed(o *Obj, h string) uint8 {
+	if h == "via_ferrata" {
+		return 1
+	}
+	v := 5.0
+	if h == "steps" {
+		v = 3
+	}
+	if (h == "primary" || h == "secondary") && o.Get("sidewalk") == "" {
+		v = 4
+	}
+	switch sacRank[o.Get("sac_scale")] {
+	case 2:
+		v *= .85
+	case 3:
+		v *= .65
+	case 4:
+		v *= .45
+	case 5, 6:
+		return 1
+	}
+	switch visRank[o.Get("trail_visibility")] {
+	case 3:
+		v *= .9
+	case 4:
+		v *= .75
+	case 5:
+		v *= .6
+	case 6:
+		v *= .5
+	}
+	switch o.Get("smoothness") {
+	case "very_bad":
+		v *= .9
+	case "horrible", "very_horrible", "impassable":
+		v *= .8
+	}
+	switch o.Get("surface") {
+	case "mud", "sand", "scree", "rock", "stone":
+		v *= .8
+	}
+	return uint8(max(1, math.Round(v)))
+}
+
 func maxspeed(v string) int {
 	switch v {
 	case "":

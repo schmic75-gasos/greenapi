@@ -21,7 +21,20 @@ const dist = m => m < 1000 ? Math.round(m) + ' m' : fmt(m / 1000, 1) + ' km', mi
 const dot = (p, color = COL) => L.circleMarker(p, { radius: 8, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 });
 const places = (l, sub, more = []) => { const g = []; result(TOOL[tab], [...more, ...l.map(x => point(x, { name: x.name || x.label, adresa: x.label, ...(x.distance_m != null && { vzdalenost_m: x.distance_m }), ...(x.detour_s != null && { zajizdka_s: x.detour_s, dojezd_s: x.arrival_s }), ...x.tags }))]); for (const x of l) { const go = () => { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 17)); detail(x.type, x.id); }; dot([x.lat, x.lon]).on('click', go).bindTooltip(x.label).addTo(layer); g.push([x.lat, x.lon]); item(x.label, sub(x), go); } if (g.length) map.fitBounds(g, { maxZoom: 16, padding: [40, 40] }); };
 const coords = t => { const m = t.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/); return m && [+m[1], +m[2]]; };
-const find = async t => { if (!t.trim()) throw Error('Doplň místo.'); const c = coords(t); if (c) return c; const m = map.getCenter(), r = await api('/v1/search', { q: t, limit: 1, lat: m.lat, lon: m.lng }); if (!r.results.length) throw Error(`Místo „${t}“ jsem nenašel.`); return [r.results[0].lat, r.results[0].lon]; };
+const picked = new Map(); // text vybraný z našeptávače → souřadnice, ať se místo nehledá znovu
+/* Našeptávač pro pole s místem: návrhy z /v1/suggest kolem středu mapy, šipky, Enter, Esc */
+function attachSug(inp) {
+  if (inp.dataset.sug) return; inp.dataset.sug = '1';
+  const box = el('ul', { class: 'sugbox', hidden: true }); inp.after(box); inp.parentElement.classList.add('sughost');
+  let timer, turn = 0, items = [], act = -1;
+  const close = () => { box.hidden = true; act = -1; };
+  const pick = x => { inp.value = x.label; picked.set(x.label, [x.lat, x.lon]); close(); inp.dispatchEvent(new Event('change')); };
+  const draw = () => { box.replaceChildren(...items.map((x, i) => el('li', { class: i === act ? 'on' : null, onmousedown: e => { e.preventDefault(); pick(x); } }, x.label, el('small', {}, cz(x.kind || ''))))); box.hidden = !items.length; };
+  inp.addEventListener('input', () => { clearTimeout(timer); const q = inp.value.trim(); if (q.length < 2 || coords(q)) { items = []; draw(); return; } timer = setTimeout(async () => { const my = ++turn; try { const c = map.getCenter(), r = await api('/v1/suggest', { q, lat: c.lat, lon: c.lng, limit: 6 }); if (my !== turn) return; items = r.results; act = -1; draw(); } catch { /* jen pomůcka */ } }, 140); });
+  inp.addEventListener('keydown', e => { if (box.hidden) return; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); act = (act + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; draw(); } else if (e.key === 'Enter' && act >= 0) { e.preventDefault(); pick(items[act]); } else if (e.key === 'Escape') close(); });
+  inp.addEventListener('blur', () => setTimeout(close, 150));
+}
+const find = async t => { if (!t.trim()) throw Error('Doplň místo.'); if (picked.has(t.trim())) return picked.get(t.trim()); const c = coords(t); if (c) return c; const m = map.getCenter(), r = await api('/v1/search', { q: t, limit: 1, lat: m.lat, lon: m.lng }); if (!r.results.length) throw Error(`Místo „${t}“ jsem nenašel.`); return [r.results[0].lat, r.results[0].lon]; };
 
 /* Detail objektu s historií a odkazy na úpravu */
 const WHEEL = { yes: 'bezbariérové', limited: 'částečně', no: 'ne', designated: 'upravené pro vozíky' };
@@ -71,13 +84,24 @@ $('order').onclick = async () => { const b = $('order'); b.disabled = true; try 
 /* Možnosti trasy: zobrazí se jen ty, které pro zvolený způsob dávají smysl */
 const AVOID = [['motorway', 'Dálnice', 'car'], ['toll', 'Placené úseky', 'car'], ['main', 'Hlavní silnice', 'car bike foot'], ['unpaved', 'Nezpevněné cesty', 'car bike foot'], ['cobblestone', 'Kostky', 'bike foot'], ['steps', 'Schody', 'foot'], ['track', 'Polní cesty', 'bike foot'], ['unlit', 'Neosvětlené', 'bike foot'], ['tunnel', 'Tunely', 'car bike foot'], ['ferry', 'Přívozy', 'car bike foot']];
 $('avoids').append(...AVOID.map(([v, n, f]) => { const c = el('input', { type: 'checkbox' }); c.value = v; c.onchange = () => { $('avoid').value = [...$('avoids').querySelectorAll('input:checked')].map(x => x.value).join(','); }; return el('label', { 'data-for': f }, c, n); }));
-const fits = e => !e.dataset.for || e.dataset.for.split(' ').includes($('prof').value);
-function forProfile() { const t = $('prof').value === 'transit'; $('transitbox').hidden = !t; $('more').hidden = t; $('addvia').hidden = $('vias').hidden = t; document.querySelector('[data-not]').hidden = t; for (const e of $('more').querySelectorAll('[data-for]')) e.hidden = !fits(e); }
+/* Profily tras ze serveru: skupiny Pěšky, Kolo, Auto, Na vodě, Na sněhu; base říká, které volby dávají smysl */
+const PBASE = { car: 'car', bike: 'bike', foot: 'foot', transit: 'transit' };
+const base = () => PBASE[$('prof').value] || $('prof').value;
+const special = () => ['boat', 'motorboat', 'ski'].includes(base());
+api('/v1/profiles').then(r => {
+  const sel = $('prof'), cur = sel.value, groups = {};
+  for (const x of r.profiles) { PBASE[x.name] = x.base; (groups[x.group] ||= []).push(x); }
+  sel.replaceChildren(...Object.entries(groups).map(([g, l]) => el('optgroup', { label: g }, ...l.map(x => el('option', { value: x.name }, x.label)))), el('optgroup', { label: 'Veřejná doprava' }, el('option', { value: 'transit' }, 'Vlaky a MHD')));
+  sel.value = P.get('prof') || cur; if (!sel.value) sel.value = 'car'; forProfile();
+}).catch(() => {});
+const fits = e => !e.dataset.for || e.dataset.for.split(' ').includes(base());
+function forProfile() { const t = $('prof').value === 'transit'; $('transitbox').hidden = !t; $('more').hidden = t || special(); $('addvia').hidden = $('vias').hidden = t; document.querySelector('[data-not]').hidden = t || special(); for (const e of $('more').querySelectorAll('[data-for]')) e.hidden = !fits(e); }
 $('prof').onchange = forProfile;
 if (!$('when').value) { const n = new Date(); n.setMinutes(n.getMinutes() - n.getTimezoneOffset()); $('when').value = n.toISOString().slice(0, 16); } forProfile();
 function routeOpts() {
-  const o = {}, put = (k, id) => { const e = $(id), l = e.closest('label'); if (e.value && (!l || fits(l))) o[k] = e.value; }; for (const [k, id] of [['type', 'rtype'], ['alternatives', 'alts'], ['bike', 'bike'], ['hills', 'hills'], ['prefer', 'prefer'], ['speed', 'speed'], ['wheelchair', 'wheelchair'], ['max_speed', 'max_speed'], ['height', 'height'], ['weight', 'weight'], ['hgv', 'hgv'], ['roundtrip', 'roundtrip']]) put(k, id);
-  const l = AVOID.filter(([v, , f]) => $('avoid').value.split(',').includes(v) && f.split(' ').includes($('prof').value)).map(x => x[0]).join(','); if (l) o[$('strict').value ? 'exclude' : 'avoid'] = l; return o;
+  const o = {}, put = (k, id) => { const e = $(id), l = e.closest('label'); if (e.value && (!l || fits(l))) o[k] = e.value; }; for (const [k, id] of [['type', 'rtype'], ['alternatives', 'alts'], ['hills', 'hills'], ['prefer', 'prefer'], ['speed', 'speed'], ['sac_max', 'sacmax'], ['mtb_max', 'mtbmax'], ['marked', 'marked'], ['max_speed', 'max_speed'], ['height', 'height'], ['weight', 'weight'], ['hgv', 'hgv'], ['roundtrip', 'roundtrip']]) put(k, id);
+  if (special()) return {};
+  const l = AVOID.filter(([v, , f]) => $('avoid').value.split(',').includes(v) && f.split(' ').includes(base())).map(x => x[0]).join(','); if (l) o[$('strict').value ? 'exclude' : 'avoid'] = l; return o;
 }
 /* Vlaky a MHD */
 const MODE = { walk: ['Pěšky', '#7a8288'], train: ['Vlak', '#1b64be'], bus: ['Autobus', '#c26a00'], tram: ['Tramvaj', '#b3261e'], metro: ['Metro', '#0b6b3a'], trolleybus: ['Trolejbus', '#6a4ce2'], ferry: ['Přívoz', '#00808a'], cable: ['Lanovka', '#8a5a00'] };
@@ -193,3 +217,7 @@ let timer, turn = 0; $('q').oninput = () => { clearTimeout(timer); timer = setTi
 if (document.body.classList.contains('embed')) { const say0 = $('res'); say0.append(el('a', { class: 'more', target: '_blank', rel: 'noopener', href: '/' }, 'Otevřít větší mapu')); say0.lastChild.onclick = e => { e.currentTarget.href = '/' + location.search + location.hash; }; say0.prepend(say0.lastChild); say0.hidden = false; }
 const P = new URLSearchParams(location.search), start = TOOL.indexOf(P.get('co')); if (start >= 0) { for (const f of fields(start)) if (P.has(f.id)) f.value = P.get(f.id); setVias(vias()); forProfile(); $('avoids').querySelectorAll('input').forEach(c => { c.checked = $('avoid').value.split(',').includes(c.value); }); if (['rtype', 'bike', 'hills', 'prefer', 'speed', 'wheelchair', 'height', 'weight', 'max_speed', 'hgv', 'avoid', 'alts'].some(k => P.get(k))) $('more').open = true; if (P.has('qa')) $('checks').querySelectorAll('input').forEach(c => { c.checked = P.get('qa').split(',').includes(c.value); }); open(start); if ([...P.keys()].length > 1 || start > 3) forms[start].requestSubmit(); } else if (TOOL.includes(P.get('nastroj'))) open(TOOL.indexOf(P.get('nastroj'))); else if (P.get('ql')) { $('ql').value = P.get('ql'); open(3); forms[3].requestSubmit(); } else if (P.get('q')) { $('q').value = P.get('q'); forms[0].requestSubmit(); }
 }
+/* Našeptávač ve všech polích s místem, i v nově přidaných zastávkách */
+for (const id of ['from', 'to', 'rfrom']) attachSug($(id));
+$('vias').querySelectorAll('input').forEach(attachSug);
+new MutationObserver(() => $('vias').querySelectorAll('input').forEach(attachSug)).observe($('vias'), { childList: true, subtree: true });

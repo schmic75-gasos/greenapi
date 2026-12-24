@@ -4,7 +4,9 @@ export interface CallOptions { signal?: AbortSignal; text?: boolean }
 export type Params = Record<string, string | number | boolean | string[] | null | undefined>;
 export interface Place { type: 'node' | 'way' | 'relation'; id: number; kind: string; name?: string; label: string; lat: number; lon: number; distance_m?: number; address?: Record<string, string>; tags?: Record<string, string> }
 export interface RouteOptions {
-  profile?: 'car' | 'bike' | 'foot'; type?: 'fastest' | 'shortest' | 'balanced'; avoid?: string | string[]; exclude?: string | string[]; prefer?: string | string[];
+  profile?: 'car' | 'motorcycle' | 'van' | 'camper' | 'bus' | 'truck_light' | 'truck' | 'bike' | 'road_bike' | 'gravel' | 'mtb' | 'ebike' | 'cargo_bike' | 'kids_bike' | 'escooter'
+    | 'foot' | 'walk' | 'stroller' | 'wheelchair' | 'running' | 'mountain_hiking' | 'via_ferrata' | 'snowshoe' | 'canoe' | 'motorboat' | 'nordic_ski';
+  sac_max?: number; mtb_max?: number; marked?: boolean; conditional?: boolean; depart?: string; type?: 'fastest' | 'shortest' | 'balanced'; avoid?: string | string[]; exclude?: string | string[]; prefer?: string | string[];
   hills?: number; speed?: number; max_speed?: number; bike?: 'city' | 'road' | 'gravel' | 'mtb' | 'ebike'; wheelchair?: boolean; hgv?: boolean; height?: number; width?: number; length?: number; weight?: number; axle_load?: number;
   avoid_areas?: string; avoid_ways?: string | number[]; alternatives?: number; optimize?: boolean; roundtrip?: boolean; depart?: string; elevation?: boolean; details?: boolean; steps?: boolean | 'false'; geometry?: 'geojson' | 'polyline' | 'polyline6' | 'none';
 }

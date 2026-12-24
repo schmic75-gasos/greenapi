@@ -49,3 +49,9 @@ details summary{cursor:pointer;min-height:36px;padding:6px 0;color:var(--acc);fo
 .conn{display:grid;width:100%;gap:2px;text-align:left;padding:10px;border:1px solid var(--line);border-radius:8px;background:none;margin-bottom:6px;cursor:pointer}.conn.on{border-color:var(--acc);background:var(--soft)}.conn span{font-size:14px;color:var(--dim)}.chips{display:inline-flex;flex-wrap:wrap;gap:4px}.chips i{font-style:normal;font-size:13px;font-weight:600;color:#fff;padding:1px 7px;border-radius:5px}
 /* Ikona přepínače podkladu (Leaflet ji hledá jako obrázek, který server neposílá) */
 .leaflet-control-layers-toggle,.leaflet-retina .leaflet-control-layers-toggle{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5M3 16l9 5 9-5' fill='none' stroke='%231f6b3a' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");background-size:24px 24px}
+/* Našeptávač v polích s místem */
+.sughost{position:relative}
+.sugbox{position:absolute;z-index:1200;left:0;right:0;top:100%;margin:2px 0 0;padding:4px 0;list-style:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.18);max-height:280px;overflow:auto;font-weight:400}
+.sugbox li{padding:8px 12px;cursor:pointer;overflow-wrap:anywhere}
+.sugbox li small{display:block;color:var(--muted,#6b6b6b)}
+.sugbox li.on,.sugbox li:hover{background:var(--soft)}

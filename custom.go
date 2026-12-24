@@ -35,9 +35,10 @@ const (
 	fWheel
 	fNoHGV
 	fSidewalk
+	fFerrata
 )
 
-var avoidFlags = map[string]uint32{"motorway": fMotorway, "trunk": fTrunk, "toll": fToll, "ferry": fFerry, "unpaved": fUnpaved, "cobblestone": fCobble, "steps": fSteps, "tunnel": fTunnel, "bridge": fBridge, "track": fTrack, "main": fMain | fTrunk, "living_street": fLiving, "service": fService, "unlit": fUnlit, "path": fPath}
+var avoidFlags = map[string]uint32{"via_ferrata": fFerrata, "motorway": fMotorway, "trunk": fTrunk, "toll": fToll, "ferry": fFerry, "unpaved": fUnpaved, "cobblestone": fCobble, "steps": fSteps, "tunnel": fTunnel, "bridge": fBridge, "track": fTrack, "main": fMain | fTrunk, "living_street": fLiving, "service": fService, "unlit": fUnlit, "path": fPath}
 var preferFlags = map[string]uint32{"cycleway": fCycle, "paved": fPaved, "lit": fLit, "quiet": fQuiet, "path": fPath | fTrack, "unpaved": fUnpaved, "sidewalk": fSidewalk | fPath}
 var unpavedVals = map[string]bool{"unpaved": true, "gravel": true, "fine_gravel": true, "compacted": true, "ground": true, "dirt": true, "earth": true, "grass": true, "sand": true, "mud": true, "pebblestone": true, "woodchips": true, "rock": true, "grass_paver": true}
 var smoothRank = map[string]uint8{"excellent": 1, "good": 2, "intermediate": 3, "bad": 4, "very_bad": 5, "horrible": 6, "very_horrible": 7, "impassable": 8}
@@ -87,6 +88,13 @@ func wayAttr(o *Obj) (a WayAttr) {
 	a.Height, a.Width, a.Length = dims(o.Get("maxheight"), 10), dims(first(o, "maxwidth", "maxwidth:physical"), 10), dims(o.Get("maxlength"), 2)
 	a.Weight, a.Axle = dims(o.Get("maxweight"), 2), dims(o.Get("maxaxleload"), 2)
 	a.Smooth = smoothRank[o.Get("smoothness")]
+	a.SAC, a.Vis, a.MTB = sacRank[o.Get("sac_scale")], visRank[o.Get("trail_visibility")], mtbScale(o)
+	if inc := strings.TrimSuffix(o.Get("incline"), "%"); inc != "" {
+		if f, err := strconv.ParseFloat(strings.TrimPrefix(inc, "-"), 64); err == nil && f < 100 {
+			a.Inc = uint8(f)
+		}
+	}
+	on(h == "via_ferrata", fFerrata)
 	a.Class = uint8(slices.Index(classNames, h) + 1)
 	return
 }
@@ -107,6 +115,9 @@ type RouteOpt struct {
 	ways                                map[int64]bool
 	dirBlock                            map[int64]int8    // časová jednosměrka: 1 zakázáno po směru cesty, -1 proti
 	speedCap                            map[int64]float64 // časově snížená rychlost v km/h
+	mode                                string            // profil: stroller, running, ferrata… (profiles.go)
+	sacMax, mtbMax                      uint8             // nejvyšší povolená obtížnost stezky a mtb:scale (pořadí od 1)
+	marked                              bool              // přednost značeným turistickým trasám
 	seen                                map[int64]float64 // postih pro alternativní trasy
 	floor                               float64           // nejmenší možný poměr ceny k výchozímu času
 	active                              bool
@@ -128,6 +139,16 @@ func (o *RouteOpt) price(speed uint8, lenDm uint32, a *WayAttr, way int64, up, d
 	}
 	v, m := float64(speed)*o.speedK, float64(lenDm)/10
 	k := 1.0
+	if o.mode != "" || o.sacMax > 0 || o.mtbMax > 0 || o.bike == "mtb" {
+		nv, mk, no := o.modePrice(v, a)
+		if no {
+			return math.Inf(1), 0
+		}
+		v, k = nv, mk
+	}
+	if o.marked && o.prof == FOOT && !markedWay(way) {
+		k *= 1.6
+	}
 	if o.prof == BIKE {
 		switch o.bike {
 		case "road":
@@ -228,6 +249,10 @@ func (o *RouteOpt) edgeCost(n *Net, v uint32, e *Edge, dir int) uint32 {
 // routeOpts přečte parametry. Bez nich se použije rychlé předpočítané hledání.
 func (p Params) routeOpts(prof int) (o *RouteOpt, err error) {
 	o = &RouteOpt{prof: prof, speedK: 1, avoidK: 6, preferK: 1.8, kind: "fastest", bike: "city"}
+	if pr := presetOf(p.Get("profile")); pr != nil && pr.apply != nil {
+		pr.apply(o)
+		o.active = true
+	}
 	flags := func(k string, m map[string]uint32, to *uint32) {
 		for _, v := range strings.Split(p.Get(k), ",") {
 			if v = strings.TrimSpace(v); v == "" {
@@ -263,6 +288,28 @@ func (p Params) routeOpts(prof int) (o *RouteOpt, err error) {
 	if o.maxSpeed = num("max_speed", 3, 200); err != nil {
 		return
 	}
+	if v := num("sac_max", 1, 6); v > 0 {
+		if prof != FOOT {
+			return nil, bad("sac_max platí pro pěší profily")
+		}
+		o.sacMax = uint8(v) + 1
+		if o.mode == "" && o.sacMax > 3 {
+			o.mode = "mountain"
+		}
+	}
+	if v := p.Get("mtb_max"); v != "" {
+		f, e := p.num("mtb_max", 0, 0, 6)
+		if e != nil || prof != BIKE {
+			return nil, bad("mtb_max je 0 až 6 a platí pro kolo")
+		}
+		o.mtbMax, o.active = uint8(f)+1, true
+	}
+	if p.Get("marked") == "true" {
+		if prof != FOOT {
+			return nil, bad("marked platí pro pěší profily")
+		}
+		o.marked, o.active = true, true
+	}
 	if v := num("speed", 1, 60); v > 0 {
 		base := map[int]float64{BIKE: 17, FOOT: 5}[prof]
 		if base == 0 {
@@ -280,7 +327,7 @@ func (p Params) routeOpts(prof int) (o *RouteOpt, err error) {
 		}
 		o.kind, o.active = v, o.active || v != "fastest"
 	}
-	if v := p.Get("bike"); v != "" {
+	if v := p.Get("bike"); v != "" && v != o.bike {
 		if prof != BIKE || !slices.Contains([]string{"city", "road", "gravel", "mtb", "ebike"}, v) {
 			return nil, bad("bike je city, road, gravel, mtb nebo ebike a platí pro profile=bike")
 		}
@@ -348,6 +395,16 @@ func (o *RouteOpt) bound() {
 	}
 	if o.speedK < 1 {
 		f = min(1, f)
+	}
+	switch { // základní síť tyto úseky skoro zakazuje (1 km/h), profil je projde rychleji
+	case o.mode == "ferrata" || o.mode == "mountain":
+		f = min(f, 1/3.5)
+	case o.mode == "snowshoe":
+		f = min(f, 1/5.0)
+	case o.bike == "mtb":
+		f = min(f, 1/7.0)
+	case o.mode == "motorcycle":
+		f = min(f, 1/1.05)
 	}
 	o.floor = f * .9999
 }
