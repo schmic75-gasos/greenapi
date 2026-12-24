@@ -407,7 +407,13 @@ type Leg struct {
 	Work   int
 	Cost   uint32
 	Ways   map[int64]float64             // délka po jednotlivých cestách
+	Seq    []wayPass                     // projeté cesty po sobě, s časem vjezdu od začátku úseku
 	Mix    map[string]map[string]float64 // složení trasy: povrch, druh cesty, osvětlení
+}
+type wayPass struct {
+	Way int64
+	Sec float64
+	Fwd bool // po směru cesty
 }
 type Step struct {
 	Name, Turn string
@@ -440,7 +446,15 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 		}
 		at := wayAttr(o)
 		_, ms := opt.price(max(sp, 1), uint32(m*10), &at, 0, up, down)
+		if c := opt.speedCap[o.ID]; c > 0 { // časově snížená rychlost
+			ms = max(ms, m*3600/c)
+		}
 		return ms / 1000
+	}
+	pass := func(o *Obj, fwd bool) {
+		if k := len(out.Seq); k == 0 || out.Seq[k-1].Way != o.ID {
+			out.Seq = append(out.Seq, wayPass{o.ID, out.Sec, fwd})
+		}
 	}
 	// Oba body na stejném úseku téže cesty
 	for _, x := range a.ways {
@@ -479,6 +493,7 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 			out.Geom = append(out.Geom, y.at)
 			out.M = lineLen(out.Geom)
 			out.Sec = secs(x.o, out.M, sp, 0, 0)
+			out.Seq = []wayPass{{x.o.ID, 0, fw}}
 			count(x.o, out.M)
 			out.Steps = []Step{{Name: wayName(x.o), Turn: "start", M: out.M, Sec: out.Sec, At: x.at}}
 			return out, nil
@@ -516,7 +531,8 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 		}
 		return
 	}
-	add := func(o *Obj, pts []Pt, sp uint8, up, down uint8) {
+	add := func(o *Obj, pts []Pt, sp uint8, up, down uint8, fwd bool) {
+		pass(o, fwd)
 		m := lineLen(pts)
 		sec := secs(o, m, sp, up, down)
 		count(o, m)
@@ -543,12 +559,12 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 	pts := []Pt{w.at}
 	if x.ref > w.i {
 		pts = append(pts, w.o.Pts[w.i+1:x.ref+1]...)
-		add(w.o, pts, w.f[prof], 0, 0)
+		add(w.o, pts, w.f[prof], 0, 0, true)
 	} else {
 		for k := w.i; k >= x.ref; k-- {
 			pts = append(pts, w.o.Pts[k])
 		}
-		add(w.o, pts, w.b[prof], 0, 0)
+		add(w.o, pts, w.b[prof], 0, 0, false)
 	}
 	for _, h := range hops {
 		id := n.leaves[h.from>>localBits].ways[h.e.Way]
@@ -561,7 +577,7 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 		if i > j {
 			slices.Reverse(p)
 		}
-		add(o, p, h.e.F[prof], h.e.Up, h.e.Down)
+		add(o, p, h.e.F[prof], h.e.Up, h.e.Down, i < j)
 	}
 	y := best(sb, last)
 	w = b.ways[y.via]
@@ -570,9 +586,9 @@ func (s *Store) legFor(a, b *Snap, prof int, opt *RouteOpt) (*Leg, error) {
 		for k := y.ref; k > w.i; k-- {
 			pts = append(pts, w.o.Pts[k])
 		}
-		add(w.o, append(pts, w.at), w.b[prof], 0, 0)
+		add(w.o, append(pts, w.at), w.b[prof], 0, 0, false)
 	} else {
-		add(w.o, append(slices.Clone(w.o.Pts[y.ref:w.i+1]), w.at), w.f[prof], 0, 0)
+		add(w.o, append(slices.Clone(w.o.Pts[y.ref:w.i+1]), w.at), w.f[prof], 0, 0, true)
 	}
 	return out, nil
 }

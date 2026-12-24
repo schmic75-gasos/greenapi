@@ -105,6 +105,8 @@ type RouteOpt struct {
 	kind                                string // fastest, shortest, balanced
 	areas                               []circle
 	ways                                map[int64]bool
+	dirBlock                            map[int64]int8    // časová jednosměrka: 1 zakázáno po směru cesty, -1 proti
+	speedCap                            map[int64]float64 // časově snížená rychlost v km/h
 	seen                                map[int64]float64 // postih pro alternativní trasy
 	floor                               float64           // nejmenší možný poměr ceny k výchozímu času
 	active                              bool
@@ -163,6 +165,9 @@ func (o *RouteOpt) price(speed uint8, lenDm uint32, a *WayAttr, way int64, up, d
 	if o.maxSpeed > 0 {
 		v = min(v, o.maxSpeed)
 	}
+	if c := o.speedCap[way]; c > 0 {
+		v = min(v, c)
+	}
 	ms = m * 3600 / v
 	switch { // čas do kopce: pěšky podle Naismitha, na kole podle výkonu
 	case o.prof == FOOT:
@@ -200,6 +205,11 @@ func (o *RouteOpt) edgeCost(n *Net, v uint32, e *Edge, dir int) uint32 {
 		sp, up, down = e.B[o.prof], e.Down, e.Up
 	}
 	l := n.leaves[v>>localBits]
+	if b := o.dirBlock[l.ways[e.Way]]; b != 0 {
+		if fwd := (e.I < e.J) == (dir == 0); fwd == (b == 1) {
+			return inf
+		}
+	}
 	c, _ := o.price(sp, e.Len, &l.attr[e.Way], l.ways[e.Way], up, down)
 	if c >= inf {
 		return inf

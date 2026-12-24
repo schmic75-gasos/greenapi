@@ -248,6 +248,9 @@ func (sv *Server) api(cost float64, useCache, locked bool, fn handler) http.Hand
 		key := ""
 		if useCache && !(timed[r.URL.Path] && (p.Get("time") == "" || p.Get("time") == "now")) {
 			key = r.URL.Path + "?" + p.Encode()
+			if r.URL.Path == "/v1/route" && p.Get("depart") == "" && p.Get("conditional") != "false" {
+				key += "|" + time.Now().In(zonePrague).Format("2006-01-02T15") + strconv.Itoa(time.Now().Minute()/15) // časová omezení: jiná čtvrthodina, jiná trasa
+			}
 			if c, ok := sv.cached(key); ok {
 				h.Set("X-Cache", "HIT")
 				sv.send(w, r, c)
@@ -672,12 +675,13 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 		return nil, badParam("format", "format je json nebo gpx")
 	}
 	var lastGeom []Pt
+	var lastRaw []*Leg
 	build := func(o *RouteOpt) (x routeOut, ways map[int64]float64, err error) {
 		legs, geom, _, raw, err := sv.routeFor(pts, prof, p.Get("steps") != "false", o)
 		if err != nil {
 			return
 		}
-		lastGeom = geom
+		lastGeom, lastRaw = geom, raw
 		x.Legs, ways = legs, map[int64]float64{}
 		mix := map[string]map[string]float64{}
 		for i, l := range legs {
@@ -725,6 +729,41 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Časová omezení (*:conditional): co na trase v době průjezdu platí, to se vyloučí a trasa se přepočítá
+	var conds []condHit
+	if ci := sv.s.cond.Load(); ci != nil && p.Get("conditional") != "false" {
+		veh := opt.vehicle()
+		for round := 0; round < 3; round++ {
+			hits := ci.check(lastRaw, prof, depart, veh, opt.hgv)
+			added := false
+			for _, h := range hits {
+				if opt.applyCond(h) {
+					conds, added = append(conds, h), true
+				}
+			}
+			if !added {
+				break
+			}
+			opt.active = true
+			x, w, err := build(opt)
+			if err == errNoRoute { // zákaz odbočení: místo cílové cesty zkusit vyloučit tu, ze které se odbočuje
+				for _, h := range conds {
+					if h.To != 0 && opt.ways[h.To] {
+						delete(opt.ways, h.To)
+						opt.ways[h.Way] = true
+					}
+				}
+				x, w, err = build(opt)
+			}
+			if err != nil {
+				if err == errNoRoute {
+					return nil, apiErr{code: 404, msg: "kvůli časovým omezením teď žádná trasa nevede (bez nich: conditional=false)", kind: "no_route"}
+				}
+				return nil, err
+			}
+			best, ways = x, w
+		}
+	}
 	if gpx {
 		return rawBody{"application/gpx+xml; charset=utf-8", sv.s.routeGPX(pts, lastGeom, profName[prof], best)}, nil
 	}
@@ -740,6 +779,14 @@ func (sv *Server) route(p Params, r *http.Request) (any, error) {
 	}
 	if order != nil {
 		out["order"] = order
+	}
+	if len(conds) > 0 {
+		for i := range conds {
+			if o := sv.s.Get(WAY, conds[i].Way); o != nil {
+				conds[i].Name = wayName(o)
+			}
+		}
+		out["conditional"] = conds
 	}
 	if alts > 1 { // použité cesty se postupně zdražují, až vyjde dostatečně jiná trasa
 		found, used := []routeOut{}, []map[int64]float64{ways}
@@ -1478,6 +1525,7 @@ func serve(data, addr string, perMin float64, compactAt int, follow bool) {
 		}()
 	}
 	go s.keepQuick()
+	go s.keepCond()
 	if follow {
 		go s.follow(compactAt)
 	}

@@ -212,7 +212,7 @@
   "group": "Trasy",
   "path": "/v1/route",
   "title": "Trasa",
-  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Místo points jde poslat from, to a případně via.",
+  "desc": "Nejlepší trasa přes zadané body. Bez dalších parametrů vrátí nejrychlejší z předpočítané sítě, s parametry ji spočítá přesně podle tvých přání, jen o něco déle. Zná jednosměrky, závory, rychlosti a většinu zákazů odbočení. Místo points jde poslat from, to a případně via. Zohlední i časová omezení podle toho, kdy se kudy pojede; použitá vrátí v poli conditional.",
   "cost": 1,
   "params": [
    [
@@ -409,6 +409,13 @@
     "text",
     "json",
     "json, nebo gpx pro soubor GPX 1.1 s výškami v bodech",
+    ""
+   ],
+   [
+    "conditional",
+    "ano/ne",
+    "true",
+    "false vypne časová omezení (*:conditional: vjezd, jednosměrky, odbočení, rychlost). Platí podle času průjezdu, odjezd udává depart",
     ""
    ]
   ],

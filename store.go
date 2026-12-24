@@ -52,6 +52,7 @@ type Store struct {
 	dem       *DEM
 	transit   atomic.Pointer[Transit]
 	quick     atomic.Pointer[QuickIndex]
+	cond      atomic.Pointer[CondIndex]
 	regionTry time.Time
 	seg0seq   int64 // dávka, ve které byl program spuštěn
 }
